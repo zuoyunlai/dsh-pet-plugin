@@ -725,24 +725,50 @@ export function apply(ctx, config) {
       let out = ''
       let finish = null
       // S7：留空就不传这两个键，让宿主用它当前的默认路由。
+      // 2026-11-24 修订（P0）：实测部分宿主的 llm 服务对「无 provider/model 的
+      // stream」直接回 NO_ADAPTER——「跟随宿主当前路由」并不是所有宿主都实现了。
+      // 留空首发失败（NO_ADAPTER）时回落一次 deepseek-account/deepseek-flash：
+      // 仅这一次、仅留空时；显式配了路由的用户不受影响。
       const route = {}
       if (cfg.provider) route.provider = cfg.provider
       if (cfg.model) route.model = cfg.model
-      const stream = llm.stream({
-        ...route,
-        system,
-        messages,
-        maxTokens: cfg.maxTokens,
-        temperature: cfg.temperature,
-        signal: streamCtrl ? streamCtrl.signal : undefined,
-      })
-      for await (const chunk of stream) {
-        // 2026-10-29 审计 P3-9：超时也必须在循环里退出。旧写法只判 aborted（客户端断开），
-        // 而 timeout 走的是 signal.abort()——如果上游不理会 signal，for await 会一直
-        // 等到流自己结束，504 迟迟发不出去（用户看到的是「一直转」）。
-        if (aborted || timedOut) break
-        if (chunk && chunk.type === 'finish') finish = chunk.reason
-        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text
+      const consume = async (rt) => {
+        let text = ''
+        let fin = null
+        const stream = llm.stream({
+          ...rt,
+          system,
+          messages,
+          maxTokens: cfg.maxTokens,
+          temperature: cfg.temperature,
+          signal: streamCtrl ? streamCtrl.signal : undefined,
+        })
+        for await (const chunk of stream) {
+          // 2026-10-29 审计 P3-9：超时也必须在循环里退出。旧写法只判 aborted（客户端断开），
+          // 而 timeout 走的是 signal.abort()——如果上游不理会 signal，for await 会一直
+          // 等到流自己结束，504 迟迟发不出去（用户看到的是「一直转」）。
+          if (aborted || timedOut) break
+          if (chunk && chunk.type === 'finish') fin = chunk.reason
+          if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+        }
+        return { text, fin }
+      }
+      let ran = await consume(route)
+      out = ran.text
+      finish = ran.fin
+      if (
+        !out && !aborted && !timedOut &&
+        finish && finish.kind === 'error' && finish.failure && finish.failure.code === 'NO_ADAPTER' &&
+        !route.provider && !route.model
+      ) {
+        try {
+          console.warn('[dsh-pet] 留空路由得到 NO_ADAPTER，回落 deepseek-account/deepseek-flash 重试一次')
+        } catch (e) {
+          /* ignore */
+        }
+        ran = await consume({ provider: 'deepseek-account', model: 'deepseek-flash' })
+        out = ran.text
+        finish = ran.fin
       }
       clearTimeout(timeout)
       if (timedOut && !aborted) {
@@ -1267,9 +1293,24 @@ export function apply(ctx, config) {
   // 此前全仓没有注册任何 agent 工具：宠物会看 agent，agent 叫不到宠物，双向只做了一半。
   // 这里把 /announce 升级成一等入口，复用同一条限流与 seq 防重放。
   try {
-    if (ctx.tools && typeof ctx.tools.register === 'function') {
+    // 2026-11-24 修订（P2-④）：可选服务优先走 ctx.get（与上面 commands/pet 同款写法）；
+    // 部分宿主/测试桩只把 tools 挂成属性，做属性兜底，两者都拿不到再跳过。
+    let toolsSvc = null
+    try {
+      toolsSvc = typeof ctx.get === 'function' ? ctx.get('tools') : null
+    } catch (e) {
+      toolsSvc = null
+    }
+    if (!toolsSvc) {
+      try {
+        toolsSvc = ctx.tools || null
+      } catch (e) {
+        toolsSvc = null
+      }
+    }
+    if (toolsSvc && typeof toolsSvc.register === 'function') {
       ctx.effect(() =>
-        ctx.tools.register({
+        toolsSvc.register({
           name: 'pet_say',
           description:
             '让 DSH 桌面宠物说一句话（气泡 + 可选语音）。适合在长任务的关键节点汇报进度或结果，' +

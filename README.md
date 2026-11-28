@@ -20,7 +20,9 @@ own temper.
   `conversation.input.right` (the entry button next to the composer).
 - **Private chat**: what you type in the small box **never enters your session**. The host
   half exposes `POST /dsh-pet/chat` and answers with a one-shot `ctx.llm.stream()` call
-  (no session, no session log). Defaults: `deepseek-account` / `deepseek-flash`; provider,
+  (no session, no session log). Defaults: provider/model left **empty = follow the
+  host's current routing** (with a one-shot fallback to `deepseek-account` /
+  `deepseek-flash` when the host returns NO_ADAPTER for an empty route); provider,
   model, maxTokens and temperature are plugin config.
 - **Icon**: `icon.svg` (the rose silhouette) and the composer button share the same path.
 - **Settings panel**: grouped (look / voice / display / actions / effects), custom dropdowns

@@ -155,3 +155,24 @@ test('README 口径：包体声称与资产实测一致（曾把 2MB 写了 8 �
     `README-zh 包体声称 ${m[1]}MB，与资产实测 ${mb}MB 相差超过 1MB——改了素材记得同步文档（或用 tools/assets-manifest.cjs --update 后看这里）`,
   )
 })
+/* 2026-11-24 修订（P2-③）：S7 把默认 provider/model 改成留空跟随宿主路由后，
+ * 两份 README 仍写着「默认 deepseek-account / deepseek-flash」漂了两个版本。
+ * 真值 = index.js Config 里 provider 的 Schema default；文档不得再宣称旧默认。 */
+test('README 口径：单聊默认路由与代码一致（S7 后不得再宣称写死的默认模型）', (t) => {
+  if (!existsSync(join(root, 'README-zh.md')) || !existsSync(join(root, 'index.js'))) {
+    t.skip('runtime-only copy')
+    return
+  }
+  const src = read('index.js')
+  const def = src.match(/provider:\s*Schema\.string\(\)\.default\('([^']*)'\)/)
+  assert.ok(def, 'index.js 里找不到 provider 的 Schema default——正则过期了？')
+  assert.equal(def[1], '', '代码默认路由应为留空（跟随宿主）；若改回写死默认，请同步更新本测试与两份 README')
+  assert.ok(
+    !/默认模型\s*`?deepseek-account/.test(read('README-zh.md')),
+    'README-zh 仍写着「默认模型 deepseek-account」——S7 起默认是留空跟随宿主路由',
+  )
+  assert.ok(
+    !/Defaults:\s*`?deepseek-account/.test(read('README.md')),
+    'README 仍写着「Defaults: deepseek-account」——S7 起默认是留空跟随宿主路由',
+  )
+})

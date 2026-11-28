@@ -41,6 +41,7 @@
     "lib/*.js"
   ],
   "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.1-0 <0.3.0",
     "@deepseek-ai/schemastery": "^3.18.2",
     "react": ">=18.2.0"
   },

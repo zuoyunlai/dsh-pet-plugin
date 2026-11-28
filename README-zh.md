@@ -16,7 +16,8 @@
   `conversation.input.right`（输入框右侧的 🐾 按钮，宠物找不到时可以靠它叫回来）。
 - **单聊**：小输入框里说的话**不进主会话**。宿主半边开了个 `POST /dsh-pet/chat`
   小接口，用一次性 `ctx.llm.stream()` 调用换一两句回复（不建会话、不写会话日志），
-  宠物把回复念在气泡里。默认模型 `deepseek-account` / `deepseek-flash`，
+  宠物把回复念在气泡里。默认模型**留空 = 跟随宿主当前路由**（留空路由被宿主回
+  NO_ADAPTER 时自动回落一次 `deepseek-account` / `deepseek-flash`），
   可在插件配置里改 provider / model / maxTokens / temperature。
 - **图标**：`icon.svg` 是插件 logo（玫红 `#e95573` 的「长发剪影」）；输入框右侧的入口按钮用**同一条 path**（内联 SVG，18px），两处永远一致。
 - **设置面板**：分组（形象 / 声音 / 显示 / 动作 / 特效）+ 自定义下拉（不用原生 select：Windows 弹出层是系统白底，深色主题下看不清）+ 自绘开关；面板跟着她的位置摆（上方放不下就放左侧），并四面夹进取景口、不钻顶栏。

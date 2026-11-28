@@ -180,6 +180,13 @@
             }
             clearLater()
             stopVoice()
+            // 2026-11-24 修订（P2-⑤）：跨设备状态回传的防抖定时器也要随卸载清掉，
+            // 否则插件卸载后 500ms 内仍会发出一次 /state POST。
+            try {
+              if (statePushTimer) clearTimeout(statePushTimer)
+            } catch (e) {
+              /* ignore */
+            }
           }
         })
 

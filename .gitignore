@@ -23,3 +23,7 @@ _*
 
 # browser.mjs 的截图产物（CI artifact，不入库）
 tests/.browser-preview.png
+# dsh project-memory 缓存（不入库）
+.dsh-project-memory/
+# 本机 pnpm store（workspace 内自建 store 时出现）
+.pnpm-store/
