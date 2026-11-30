@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 #  dsh-pet installer  (DeepSeek Harness local bundle)
 #
 #  Normal use: double-click install.cmd next to this file.
