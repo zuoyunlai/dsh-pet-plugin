@@ -157,3 +157,15 @@
 | 13:11 | 收尾 | 报告/CHANGELOG/README 更新 | 状态回填、发版留给维护者 | 完成 |
 | 13:12 | 终检 | 构建两次 sha256 相同（可复现）；全量聚合 3 轮稳定 186/9/1；`git diff --check` 干净；所有改动文件 `node --check` 通过；改动**未提交** | 等维护者决定 commit/push | 完成 |
 
+---
+
+## 6. 发版回执（2026-11-30）
+
+- 版本：**1.29.0**；tag `v1.29.0` → `d9d3f21`（= 本地 HEAD）
+- main CI：Test run `46365053507` 绿（含 Windows 作业；首轮 `9575a5d` 因 install.ps1 丢 BOM 变红，已在 `d9d3f21` 修复）
+- npm：`dsh-pet-plugin@1.29.0`，`dist.shasum` `c82c77b3fc41fda2b2532fe9492deb58284a4cce`。
+  CI 没有 `NPM_TOKEN` secret（release.yml 明确跳过 npm），改由维护者 web 登录后本机 `npm publish`。
+- Release：https://github.com/zuoyunlai/dsh-pet-plugin/releases/tag/v1.29.0 （draft 已转正，资产已挂）
+- 资产：`dsh-pet-plugin-1.29.0.tgz`，sha256 `8430275baee2d5185178d0b465988bdffc2d89ae58493c364f6a540afff4a623`
+- 三方对齐：tag sha = main HEAD；npm `dist.shasum` = 本地 `npm pack` shasum；Release 资产 sha256 = 本地 pack sha256。
+
