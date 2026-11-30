@@ -205,6 +205,11 @@ export function makeEnv(opts = {}) {
         return () => {}
       },
     },
+    // R4：可选注入宿主 locale 桩（测试客户端是否注册字典并优先用宿主翻译）
+    get(name) {
+      if (name === 'locale') return opts.locale || null
+      return null
+    },
   }
 
   const plugin = factory((id) => {

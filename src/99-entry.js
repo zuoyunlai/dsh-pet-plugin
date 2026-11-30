@@ -180,6 +180,13 @@
             }
             clearLater()
             stopVoice()
+            // R9：悬停收起的延迟定时器也要随卸载清掉（否则卸载后最多多跑一次 notify）
+            try {
+              if (runtime.hoverTimer) clearTimeout(runtime.hoverTimer)
+              runtime.hoverTimer = null
+            } catch (e) {
+              /* ignore */
+            }
             // 2026-11-24 修订（P2-⑤）：跨设备状态回传的防抖定时器也要随卸载清掉，
             // 否则插件卸载后 500ms 内仍会发出一次 /state POST。
             try {
@@ -400,7 +407,12 @@
                 /* ignore */
               }
             }, ms)
-            return fetch(url, { credentials: 'include', ...init, signal: c.signal }).finally(() => clearTimeout(t))
+            return fetch(url, {
+              credentials: 'include',
+              ...init,
+              headers: authHeaders(init && init.headers),
+              signal: c.signal,
+            }).finally(() => clearTimeout(t))
           }
           ;(async () => {
             try {
@@ -448,6 +460,8 @@
         } catch (e) {
           /* ignore */
         }
+        // R4：把 5 份字典注册进宿主 locale（不可用时自动退回内置字典）
+        installLocaleDicts(ctx)
         ctx.effect(() => watchHostLang())
 
         /**
@@ -472,7 +486,7 @@
 
         mountSlot(
           'shell.overlay',
-          { name: 'shell.overlay', id: 'dsh-pet', order: 200, label: t('panel.title'), locale: 'pet' },
+          { name: 'shell.overlay', id: 'dsh-pet', order: 200, label: () => t('panel.title'), locale: 'pet' },
           // P1-2：PetRoot = PetBoundary(PetOverlay)，渲染期异常回落到安全占位而不是白屏
           PetRoot,
         )
@@ -480,7 +494,7 @@
         // 输入框右侧的常驻入口：宠物被挡住/藏起来时的唯一可靠入口
         mountSlot(
           'conversation.input.right',
-          { name: 'conversation.input.right', id: 'dsh-pet-toggle', order: 50, label: t('pet.toggle'), locale: 'pet' },
+          { name: 'conversation.input.right', id: 'dsh-pet-toggle', order: 50, label: () => t('pet.toggle'), locale: 'pet' },
           PetToggle,
         )
       },

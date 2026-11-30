@@ -418,9 +418,12 @@
       }
     }
 
-    /** slot 入口：把 PetOverlay 包进 boundary（渲染期异常不再让整个 slot 条目白屏） */
-    function PetRoot() {
-      return PetBoundary ? h(PetBoundary, null, h(PetOverlay)) : h(PetOverlay)
+    /** slot 入口：PetOverlay + 全局会话观测，一起包进 boundary（渲染期异常不再白屏） */
+    function PetRoot(props) {
+      const watcher = h(GlobalSessionWatcher, {
+        useSessionStatus: props && props.useSessionStatus,
+      })
+      return PetBoundary ? h(PetBoundary, null, h(PetOverlay), watcher) : h(PetOverlay, null, watcher)
     }
 
     /** 右键菜单：只做高频动作，设置还是走齿轮面板 */
@@ -608,24 +611,29 @@
     }
 
     /**
-     * 宿主会话状态观测（P3-2）。只渲染 null，副作用写进 runtime：
+     * 宿主会话状态观测（P3-2 / R6）。只渲染 null，副作用写进 runtime：
      * 一轮结束时触发庆祝与「跑完了」通知。
      *
-     * 宿主没传 useSession 时用一个恒定返回 false 的兜底 hook——hook 仍**无条件**调用，
-     * 调用顺序不变（这正是 P3-2 要避免的那个崩法）。此时「一轮在跑」由 tick 里的
-     * hostPhase 边沿兜底推导（见 60-behavior.js 的 §11.1 注释）。
+     * 两路观测、同一套边沿逻辑：
+     *   - 根插槽的 useSessionStatus（全局会话表，优先）——不依赖输入框按钮是否挂载，
+     *     也不需要等 /ping 的 8s 采样；这是 DSH 0.2 的官方全局标准 prop。
+     *   - session 作用域的 useSession（无全局 hook 时的退路，保持旧宿主可用）。
+     * 两路都没有时，tick 用 /ping 的 hostPhase 边沿兜底（见 60-behavior.js §11.1）。
+     * 兜底 hook 恒定返回空值，但 hook 仍**无条件**调用，避免 "Rendered more hooks"。
      */
     function useNoSession() {
       return false
     }
+    function useNoSessionStatus() {
+      return new Map()
+    }
 
-    function SessionWatcher({ useSession }) {
-      const hook = typeof useSession === 'function' ? useSession : useNoSession
-      if (typeof useSession === 'function') runtime.sessionHookSeen = true
-      const running = !!hook((s) => s && s.running)
+    /** 运行态的 true→false 边沿：done 窗口 + 庆祝 + 失焦通知。两路观测共用。 */
+    function useRunningWatcher(running, disabled) {
       // 事件联动：一轮跑完就庆祝。长活（>20s）她会跑到中间跳一段，
       // 短活只撒花；跳舞还要求窗口在前台 + 10 分钟冷却，免得打断你。
       useEffect(() => {
+        if (disabled) return
         const prev = runtime.lastRunning
         if (running && !prev) runtime.turnStartedAt = nowMs()
         if (!running && prev && runtime.turnStartedAt) {
@@ -664,11 +672,45 @@
         runtime.lastRunning = running
         // 阶段机需要知道「会话是否在跑」；写在 render 里，tick/轮询共用
         runtime.running = running
-        // S2（2026-11-13 趋势审计反哺）：会话刚结束的这一拍立刻补拉一次 /ping，
-        // 把 done 相位窗口（4s）抢在轮询间隔（8s）之内——不做 SSE、不加协议。
+        // S2：会话刚结束的这一拍立刻补拉一次 /ping，把 done 相位窗口抢在轮询间隔之内。
         if (wasRunning && !running && typeof runtime.pollNow === 'function') runtime.pollNow()
         if (syncPhase()) notify()
-      }, [running])
+      }, [running, disabled])
+    }
+
+    function SessionWatcher({ useSession }) {
+      const hook = typeof useSession === 'function' ? useSession : useNoSession
+      if (typeof useSession === 'function') runtime.sessionHookSeen = true
+      const running = !!hook((s) => s && s.running)
+      // 有全局 hook 时让位：否则两路会对同一次结束各触发一遍庆祝/通知。
+      useRunningWatcher(running, !!runtime.globalHookSeen)
+      return null
+    }
+
+    /**
+     * 根插槽（shell.overlay）的全局观测：useSessionStatus 是
+     * ReadonlyMap<SessionId, { running, pendingInteraction, completionUnread }>。
+     * 任一会话在跑即视为 running；全局表变化会触发 React 重渲染。
+     */
+    function GlobalSessionWatcher({ useSessionStatus }) {
+      const hook = typeof useSessionStatus === 'function' ? useSessionStatus : useNoSessionStatus
+      if (typeof useSessionStatus === 'function') runtime.globalHookSeen = true
+      const statuses = hook((s) => s)
+      let running = false
+      try {
+        if (statuses && typeof statuses.values === 'function') {
+          for (const st of statuses.values()) {
+            if (st && st.running) {
+              running = true
+              break
+            }
+          }
+        }
+      } catch (e) {
+        running = false
+      }
+      runtime.globalRunning = running
+      useRunningWatcher(running, false)
       return null
     }
 

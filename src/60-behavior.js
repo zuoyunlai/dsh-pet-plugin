@@ -30,10 +30,11 @@
         if (hp === 'thinking' || hp === 'working') return 'working'
         if (hp === 'tool') return 'tool'
         if (hp === 'review') return 'speak'
+        if (hp === 'error') return 'error'
         if (hp === 'done' && now - hpAt < DONE_WINDOW) return 'done'
       }
       if (runtime.lastToolAt && now - runtime.lastToolAt < TOOL_WINDOW) return 'tool'
-      if (runtime.running) return 'working'
+      if (runtime.running || runtime.globalRunning) return 'working'
       if (runtime.doneUntil && now < runtime.doneUntil) return 'done'
       return 'idle'
     }
@@ -323,9 +324,10 @@
 
       // §11.1（审计标注「未证实」的兜底）：宿主不传 props.useSession 时，`running`
       // 永远是 false，于是 done 庆祝与 turnNotify（1.26 的头号功能）会静默失效。
-      // 用 /ping 的 hostPhase 边沿推导一轮的开始/结束——只在没有 session hook 时启用，
-      // 有 hook 时保持原语义（phase 只驱动表情，不驱动通知）。
-      if (!runtime.sessionHookSeen) {
+      // 用 /ping 的 hostPhase 边沿推导一轮的开始/结束——只在**没有任何**会话 hook 时启用。
+      // R6：根插槽的 useSessionStatus（globalHookSeen）优先；它观察的是全局会话表，
+      // 不依赖「输入框按钮是否挂载」，也不需要等 /ping 的 8s 采样。
+      if (!runtime.sessionHookSeen && !runtime.globalHookSeen) {
         const busy =
           runtime.hostPhase === 'working' ||
           runtime.hostPhase === 'thinking' ||
@@ -590,7 +592,7 @@
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: authHeaders({ 'content-type': 'application/json' }),
             credentials: 'include',
             body: JSON.stringify(body),
             signal: ctrl ? ctrl.signal : undefined,

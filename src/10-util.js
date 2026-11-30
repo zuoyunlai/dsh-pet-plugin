@@ -65,3 +65,22 @@
       if (s === e) return true
       return s < e ? t >= s && t < e : t >= s || t < e
     }
+
+    /**
+     * R8（2026-11-30 契约反哺）：变更端点的 per-process token 头。
+     * token 由宿主经索引注入下发（__DSH_PET_TOKEN__）；拿不到就原样返回，
+     * 让宿主按「本机回环」的旧闸处理（老宿主仍可用）。
+     */
+    function authHeaders(extra) {
+      const out = {}
+      if (extra && typeof extra === 'object') {
+        for (const k of Object.keys(extra)) out[k] = extra[k]
+      }
+      try {
+        const token = window && window.__DSH_PET_TOKEN__
+        if (token) out['x-dsh-pet-token'] = String(token)
+      } catch (e) {
+        /* ignore */
+      }
+      return out
+    }

@@ -66,20 +66,22 @@ own temper.
 
 Published as `dsh-pet-plugin` on npm; it also installs straight from a folder.
 
+**Preferred: the host UI** — DSH → Plugins → Add plugin → pick this folder (or the npm name).
+That is `plugin_manager.install_bundle`: it installs the dependency, registers the bundle in
+the profile, and rolls back on failure.
+
+Command line (**installs the dependency only; it does not enable the bundle**):
+
 ```bash
 # from the registry (after publish)
 dsh plugin --profile desktop add dsh-pet-plugin
 ```
 
-```powershell
-# from a local checkout: quit DSH first, then
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1    # or double-click install.cmd
-```
+`dsh plugin` forwards its arguments to pnpm inside the profile. After it succeeds, add
+`"dsh-pet-plugin"` to `dsh.profile.bundles` in the profile `package.json` (or use the UI above),
+otherwise the package sits there but the plugin never activates.
 
-Quit DSH first (the profile's `package.json` is HMR-watched). The script adds
-`"dsh-pet-plugin": "file:<this dir>"` to the profile, registers the bundle, runs
-`pnpm install`, then reads back all four facts. `update.cmd` only refreshes files and is
-safe while DSH is running. For the sweeter neural voice:
+Offline fallback: quit DSH, then run `install.cmd` (or `install.ps1`). The script adds `"dsh-pet-plugin": "file:<this dir>"` to the profile, registers the bundle, runs `pnpm install`, then reads back all four facts. `update.cmd` only refreshes files and is safe while DSH is running. For the sweeter neural voice:
 
 ```bash
 pip install edge-tts                     # any python the host can find
@@ -161,6 +163,10 @@ node <dsh-plugin-guide>/bin/dsh-plugin-dev.js verify --cwd .
   (`dsh-app://app`, `dsh-app://shell`); and `Sec-Fetch-Site`, when present, must be
   `same-origin` or `none`. Non-browser clients that send none of these are allowed —
   that is the deliberate limit of a local HTTP endpoint, see below.
+- Mutating endpoints (`/chat`, `/state`, `/tts`, `/tts/warm`) additionally require the
+  per-process token the page receives through index injection (`x-dsh-pet-token`).
+  A local process without that token can only reach `/ping`, `/personas` and `/announce`.
+  When the host exposes the `connection` service, an admitted Peer is accepted too.
 - Speech synthesis is a `POST` endpoint that returns the audio bytes; there is no
   GET URL to feed to an `<audio src>`, so a page (or another local process) cannot make
   the host synthesise anything by pointing an element at it.
@@ -174,12 +180,12 @@ node <dsh-plugin-guide>/bin/dsh-plugin-dev.js verify --cwd .
 
 ## Known limits
 
-- **Host version**: built and tested against dsh `0.2.1-alpha.2`. It needs the
-  `webServer` service and the `shell.overlay` / `conversation.input.right` slots, which
-  are 0.2-generation APIs — on a 0.1.x host it installs but never mounts (one console line
-  says so). `engines.dsh` in `package.json` is a declaration only: the installer does not
-  enforce it, and the plugin declares no `@deepseek-ai/dsh-*` peer ranges on purpose, so a
-  version mismatch never blocks installation.
+- **Host version**: built against dsh `0.2.1-alpha.2`, exercised on `0.2.2-rc.5`. It needs the
+  `webServer` service and the `shell.overlay` / `conversation.input.right` slots — 0.2-generation
+  APIs. `package.json` declares `engines.dsh = ">=0.2.1-alpha.2 <0.3.0"` and
+  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.3.0"`. The host's `plugin_manager` /
+  `install_bundle` checks `engines.dsh` first and then the DSH peer range, and **blocks
+  installation and activation outside it** (it does not install-but-fail-to-mount).
 
 
 - Neural voice needs a host python with `edge_tts`; otherwise the system SAPI voice is used.

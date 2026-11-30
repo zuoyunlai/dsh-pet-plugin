@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
 import { killWorker, TTS_CACHE } from '../lib/tts.js'
+import { dshHomeDir, petDataDir } from '../lib/home.js'
 import { personaById, systemPrompt } from '../lib/prompt.js'
 
 // TTS 用例会真的走合成路径，可能拉起常驻的 Python worker（stdin 管道 + 30s 响应超时）。
@@ -39,7 +40,26 @@ function makeCtx(opts = {}) {
     },
     webServer: {
       register({ path, handler }) {
-        routes.set(path, handler)
+        // R8：变更端点默认要求 token；测试台架自动补上页面拿到的那个 token。
+        // 想测「没有 token」时传 makeCtx({ autoAuth: false })。
+        const autoAuth = opts.autoAuth !== false
+        const wrapped = (req, res) => {
+          if (autoAuth && req && req.headers && !req.headers['x-dsh-pet-token']) {
+            const rows = []
+            const inject = listeners.get('webserver/index-inject')
+            if (inject) {
+              try {
+                inject(rows)
+              } catch (e) {
+                /* ignore */
+              }
+            }
+            const row = rows.find((r) => r.kind === 'global' && r.name === '__DSH_PET_TOKEN__')
+            if (row) req.headers = { ...req.headers, 'x-dsh-pet-token': row.value }
+          }
+          return handler(req, res)
+        }
+        routes.set(path, wrapped)
         return () => routes.delete(path)
       },
       tapIndex(fn) {
@@ -63,6 +83,9 @@ function makeCtx(opts = {}) {
     get(name) {
       if (name === 'commands') return commands
       if (name === 'llm') return opts.llm || undefined
+      if (name === 'tools') return opts.tools || undefined
+      if (name === 'agentDefaultModel') return opts.agentDefaultModel || undefined
+      if (name === 'connection') return opts.connection || undefined
       return undefined
     },
   }
@@ -112,11 +135,112 @@ function call(handler, { method = 'GET', url = '/', body = '', headers = {}, clo
   return Promise.resolve(handler(req, res)).then(() => res)
 }
 
+test('R7 home 解析：空白 DSH_HOME 视为未设，非空原样使用', () => {
+  assert.ok(dshHomeDir({ DSH_HOME: '   ' }).endsWith('.dsh'))
+  assert.equal(dshHomeDir({ DSH_HOME: 'D:/x/.dsh' }), 'D:/x/.dsh')
+  assert.equal(petDataDir({ DSH_HOME: 'D:/x/.dsh' }), join('D:/x/.dsh', 'dsh-pet'))
+})
+
+test('R5 索引注入走 webserver/index-inject 的 global 行', () => {
+  const ctx = makeCtx()
+  apply(ctx, {})
+  const rows = []
+  ctx.emit('webserver/index-inject', rows)
+  const base = rows.find((r) => r.kind === 'global' && r.name === '__DSH_PET_BASE__')
+  const api = rows.find((r) => r.kind === 'global' && r.name === '__DSH_PET_API__')
+  assert.ok(base, '缺少 __DSH_PET_BASE__ global 行')
+  assert.ok(api, '缺少 __DSH_PET_API__ global 行')
+  assert.equal(base.value, 'http://127.0.0.1:0')
+  assert.equal(api.value, 'http://127.0.0.1:0/dsh-pet/chat')
+})
+
+test('R8 变更端点：没有 token 就 401', async () => {
+  const ctx = makeCtx({ autoAuth: false })
+  apply(ctx, {})
+  const res = await call(ctx.routes.get('/dsh-pet/chat'), {
+    method: 'POST',
+    url: '/dsh-pet/chat',
+    body: '{"text":"hi"}',
+  })
+  assert.equal(res.statusCode, 401)
+})
+
+test('R8 变更端点：错误 token 仍然 401', async () => {
+  const ctx = makeCtx({ autoAuth: false })
+  apply(ctx, {})
+  const res = await call(ctx.routes.get('/dsh-pet/state'), {
+    url: '/dsh-pet/state',
+    headers: { 'x-dsh-pet-token': 'wrong-token' },
+  })
+  assert.equal(res.statusCode, 401)
+})
+
+test('R8 变更端点：DSH connection 已认证 Peer 也可以放行', async () => {
+  const ctx = makeCtx({
+    autoAuth: false,
+    connection: { admit: () => ({ peer: { id: 'owner' } }) },
+  })
+  apply(ctx, {})
+  const res = await call(ctx.routes.get('/dsh-pet/state'), { url: '/dsh-pet/state' })
+  assert.equal(res.statusCode, 200)
+})
+
+
 test('路由都注册上了', () => {
   const ctx = makeCtx()
   apply(ctx, {})
   for (const p of ['/dsh-pet/ping', '/dsh-pet/chat', '/dsh-pet/tts', '/dsh-pet/tts/status']) {
     assert.ok(ctx.routes.has(p), '缺少路由 ' + p)
+  }
+})
+
+test('R2 agent/status 把 running/idle 映射成 working/done', async () => {
+  const ctx = makeCtx()
+  apply(ctx, {})
+  ctx.emit('agent/status', { agent: { id: 's1' }, status: 'running' })
+  let j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
+  assert.equal(j.phase, 'working')
+  assert.equal(j.activeAgent, 's1')
+  assert.equal(j.events['agent/status'], 1)
+  ctx.emit('agent/status', { agent: { id: 's1' }, status: 'idle' })
+  j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
+  assert.equal(j.phase, 'done')
+})
+
+test('R2 assistant-stream 的文本增量走 review、推理增量走 thinking', async () => {
+  const ctx = makeCtx()
+  apply(ctx, {})
+  ctx.emit('agent/assistant-stream', {
+    agent: { id: 's1' },
+    frame: { type: 'chunk', chunk: { type: 'reasoning-delta', text: '想' } },
+  })
+  let j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
+  assert.equal(j.phase, 'thinking')
+  ctx.emit('agent/assistant-stream', {
+    agent: { id: 's1' },
+    frame: { type: 'chunk', chunk: { type: 'text-delta', text: '答' } },
+  })
+  j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
+  assert.equal(j.phase, 'review')
+})
+
+test('R2 agent/error 写入 lastErrorAt', async () => {
+  const ctx = makeCtx()
+  apply(ctx, {})
+  ctx.emit('agent/error', { agent: { id: 's1' }, turn: 1, step: 1, error: new Error('x') })
+  const j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
+  assert.ok(j.lastErrorAt > 0)
+  assert.equal(j.phase, 'error')
+})
+
+test('R2 不再把 SessionEvent 类型当 Cordis 事件订阅', () => {
+  const ctx = makeCtx()
+  apply(ctx, {})
+  for (const name of ['tool/result', 'turn/start', 'step/start', 'tool/call', 'assistant/message', 'turn/end']) {
+    assert.ok(!ctx.listeners.has(name), '不应订阅 ' + name)
+  }
+  for (const name of ['tools/result', 'agent/status', 'agent/assistant-stream', 'agent/error']) {
+    assert.ok(ctx.listeners.has(name), '应订阅 ' + name)
   }
 })
 
@@ -386,13 +510,13 @@ test('工具失败同时更新 lastErrorAt（result.isError）', async () => {
   assert.equal(j.lastToolName, 'bash')
 })
 
-test('旧宿主的单数 tool/result 仍然兼容（不报错、能写时间戳）', async () => {
+test('单数 tool/result 不是 Cordis 事件：发了也不该改变时间戳', async () => {
   const ctx = makeCtx()
   apply(ctx, {})
   ctx.emit('tool/result', { tool: 'bash', ok: false })
   const j = JSON.parse((await call(ctx.routes.get('/dsh-pet/ping'), { url: '/dsh-pet/ping' })).body())
-  assert.ok(j.lastErrorAt > 0)
-  assert.equal(j.lastToolName, 'bash')
+  assert.equal(j.lastErrorAt, 0)
+  assert.equal(j.lastToolName, '')
 })
 
 test('有 commands 服务时注册 /dsh-pet，并且 commandSeq 递增', async () => {
@@ -457,7 +581,7 @@ test('S1 ping 暴露按 agent 的相位与两路事件计数（旧字段仍在�
   assert.ok(j.phaseByAgent.main.at > 0)
   assert.equal(j.phase, 'tool', '兼容字段仍然下发最近一次相位')
   assert.equal(j.toolEventsBy['tools/result'], 1)
-  assert.equal(j.toolEventsBy['tool/result'], 0, '两个事件名必须分开计数（N1）')
+  assert.equal(j.events['tools/result'], 1, '事件计数走 events 字段')
 })
 
 test('S1 没有 agent 归属的旧宿主：不写 phaseByAgent，activeAgent 保持空', async () => {
@@ -507,7 +631,34 @@ test('S3 没有 tools 服务时不崩（HTTP /announce 仍然可用）', async (
   assert.equal(res.statusCode, 200)
 })
 
-test('S7 没配 provider/model 时不把这两个键传给 llm.stream（跟随宿主路由）', async () => {
+test('R3 没配 provider/model 时读宿主默认路由并传给 llm.stream', async () => {
+  const calls = []
+  const llm = {
+    stream(opts) {
+      calls.push(opts)
+      return (async function* () {
+        yield { type: 'text-delta', text: '喵' }
+      })()
+    },
+  }
+  const agentDefaultModel = {
+    currentSelection: () => ({ provider: 'host-provider', model: 'host-model', reasoningEffort: 'high' }),
+  }
+  const ctx = makeCtx({ llm, agentDefaultModel })
+  apply(ctx, {})
+  const res = await call(ctx.routes.get('/dsh-pet/chat'), {
+    method: 'POST',
+    url: '/dsh-pet/chat',
+    body: '{"text":"你好"}',
+  })
+  assert.equal(res.statusCode, 200)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'host-provider')
+  assert.equal(calls[0].model, 'host-model')
+  assert.equal(calls[0].reasoningEffort, 'high')
+})
+
+test('R3 宿主没有 agentDefaultModel 时保持留空（兼容旧宿主）', async () => {
   const calls = []
   const llm = {
     stream(opts) {
@@ -526,11 +677,11 @@ test('S7 没配 provider/model 时不把这两个键传给 llm.stream（跟随�
   })
   assert.equal(res.statusCode, 200)
   assert.equal(calls.length, 1)
-  assert.ok(!('provider' in calls[0]), '留空时不该传 provider')
-  assert.ok(!('model' in calls[0]), '留空时不该传 model')
+  assert.ok(!('provider' in calls[0]), '没有宿主默认路由时不该瞎传 provider')
+  assert.ok(!('model' in calls[0]), '没有宿主默认路由时不该瞎传 model')
 })
 
-test('S7 显式配了 provider/model 时原样传给 llm.stream', async () => {
+test('R3 显式配置优先于宿主默认路由', async () => {
   const calls = []
   const llm = {
     stream(opts) {
@@ -540,7 +691,10 @@ test('S7 显式配了 provider/model 时原样传给 llm.stream', async () => {
       })()
     },
   }
-  const ctx = makeCtx({ llm })
+  const agentDefaultModel = {
+    currentSelection: () => ({ provider: 'host-provider', model: 'host-model' }),
+  }
+  const ctx = makeCtx({ llm, agentDefaultModel })
   apply(ctx, { provider: 'deepseek-account', model: 'deepseek-flash' })
   await call(ctx.routes.get('/dsh-pet/chat'), { method: 'POST', url: '/dsh-pet/chat', body: '{"text":"你好"}' })
   assert.equal(calls[0].provider, 'deepseek-account')

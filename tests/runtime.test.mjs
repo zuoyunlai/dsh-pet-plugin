@@ -740,3 +740,23 @@ test('R01 设置往返：坏值仍然回落默认（校验修复≠放弃校验�
   assert.equal(R.settings.activeStart, '09:00')
   assert.equal(R.settings.activeEnd, '23:00')
 })
+
+test('R4 客户端把字典注册进 ctx.locale 并优先用宿主翻译', () => {
+  const regs = []
+  const locale = {
+    register(ns, dicts) {
+      regs.push({ ns, dicts })
+      return () => {}
+    },
+    bind(ns) {
+      return (key) => 'host:' + ns + ':' + key
+    },
+  }
+  const env = makeEnv({ locale })
+  assert.equal(regs.length, 1, '应注册一次 pet 命名空间')
+  assert.equal(regs[0].ns, 'pet')
+  for (const lang of ['en', 'zh', 'es', 'pt', 'hi']) {
+    assert.ok(regs[0].dicts[lang], '缺少字典 ' + lang)
+  }
+  assert.equal(env.api.text('panel.title'), 'host:pet:panel.title')
+})

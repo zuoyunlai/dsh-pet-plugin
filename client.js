@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
      * 用途（P3-10，2026-10-29 审计）：资产 URL 带 ?v=<version>，升级后不会被 1 小时
      * 公共缓存钉在旧立绘上。未构建（占位符还在）时不加参数，方便本地调试。
      */
-    const PET_BUILD_VERSION = "1.28.0"
+    const PET_BUILD_VERSION = "1.29.0"
     const PET_ASSET_QS =
       PET_BUILD_VERSION.indexOf('__') === 0 ? '' : '?v=' + encodeURIComponent(PET_BUILD_VERSION)
 
@@ -85,6 +85,25 @@ window.__ModuleLoader__.load({
       const t = date.getHours() * 60 + date.getMinutes()
       if (s === e) return true
       return s < e ? t >= s && t < e : t >= s || t < e
+    }
+
+    /**
+     * R8（2026-11-30 契约反哺）：变更端点的 per-process token 头。
+     * token 由宿主经索引注入下发（__DSH_PET_TOKEN__）；拿不到就原样返回，
+     * 让宿主按「本机回环」的旧闸处理（老宿主仍可用）。
+     */
+    function authHeaders(extra) {
+      const out = {}
+      if (extra && typeof extra === 'object') {
+        for (const k of Object.keys(extra)) out[k] = extra[k]
+      }
+      try {
+        const token = window && window.__DSH_PET_TOKEN__
+        if (token) out['x-dsh-pet-token'] = String(token)
+      } catch (e) {
+        /* ignore */
+      }
+      return out
     }
 
     /* ================= 文案（i18n） ================= */
@@ -188,7 +207,51 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * R4（2026-11-30 契约反哺）：把字典注册进宿主的 ctx.locale，并优先用宿主翻译。
+     *
+     * DSH 的 Client locale 服务是正式通道：`register(ns, {en, zh, …})` 注册、`bind(ns)`
+     * 取一个「调用时读当前语言」的 t，slot 的 `locale: 'pet'` 也才有意义（渲染器据此
+     * 合成 `t` 席）。宿主不可用（老版本 / 测试桩）时退回内置字典 + `<html lang>` 嗅探。
+     */
+    let PET_T = null
+
+    function installLocaleDicts(ctx) {
+      try {
+        // 可选服务统一走 ctx.get：Client 插件只 inject 了 slots，locale 不存在时
+        // 整个插槽仍要能挂（旧宿主）。直接读 ctx.locale 属性会抛，也会被静态检查记成未声明依赖。
+        const locale = typeof ctx.get === 'function' ? ctx.get('locale') : null
+        if (!locale) return false
+        if (typeof locale.register !== 'function' || typeof locale.bind !== 'function') return false
+        const dicts = {}
+        for (const lang of PET_LANGS) {
+          if (PET_LOCALES[lang]) dicts[lang] = PET_LOCALES[lang]
+        }
+        if (!Object.keys(dicts).length) return false
+        // 注册本身是可回收资源：ctx.effect 的返回函数会调用 register 的 disposer。
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => locale.register('pet', dicts))
+        } else {
+          locale.register('pet', dicts)
+        }
+        PET_T = locale.bind('pet')
+        return true
+      } catch (e) {
+        PET_T = null
+        return false
+      }
+    }
+
     function t(key, vars) {
+      // 宿主 locale 优先（它已经处理了回退链与 {name} 插值）
+      if (PET_T) {
+        try {
+          const host = PET_T(key, vars)
+          if (host && host !== key) return host
+        } catch (e) {
+          /* 宿主翻译异常：退回内置字典 */
+        }
+      }
       const d = PET_LOCALES[PET_LANG] || PET_LOCALES.en
       let out = (d && d[key]) || PET_LOCALES.en[key] || key
       if (vars) {
@@ -1639,7 +1702,7 @@ window.__ModuleLoader__.load({
         const body = JSON.stringify(payload)
         return fetch(stateEndpoint(), {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: authHeaders({ 'content-type': 'application/json' }),
           credentials: 'include',
           body,
         })
@@ -1817,7 +1880,11 @@ window.__ModuleLoader__.load({
       activeAgent: '',
       // S2：由 99-entry 的轮询 effect 挂上来，用来「立刻补拉一次」
       pollNow: null,
-      running: false, // 宿主会话是否在跑（PetToggle 的 useSession 写进来）
+      running: false, // 宿主当前会话是否在跑（PetToggle 的 useSession 写进来）
+      // R6（2026-11-30 契约反哺）：根插槽的 useSessionStatus 观察到「任一会话在跑」。
+      // 与 running 分开存：有全局 hook 时它才是唯一运行态来源，避免两路互相覆盖。
+      globalRunning: false,
+      globalHookSeen: false,
       // 宿主是否真的传了 useSession（§11.1 未证实项兜底：没传时改用 /ping 的 phase 边沿推导）
       sessionHookSeen: false,
       doneUntil: 0, // 一轮刚结束的庆祝窗口
@@ -2265,7 +2332,7 @@ window.__ModuleLoader__.load({
       }
       const res = await fetch(base + '/dsh-pet/tts', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: authHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify(body),
       })
       if (!res.ok) throw new Error('tts http ' + res.status)
@@ -2479,7 +2546,7 @@ window.__ModuleLoader__.load({
             try {
               const res = await fetch(warmBase + '/dsh-pet/tts/warm', {
                 method: 'POST',
-                headers: { 'content-type': 'application/json' },
+                headers: authHeaders({ 'content-type': 'application/json' }),
                 credentials: 'include',
                 body: JSON.stringify(item.body),
               })
@@ -2902,10 +2969,11 @@ window.__ModuleLoader__.load({
         if (hp === 'thinking' || hp === 'working') return 'working'
         if (hp === 'tool') return 'tool'
         if (hp === 'review') return 'speak'
+        if (hp === 'error') return 'error'
         if (hp === 'done' && now - hpAt < DONE_WINDOW) return 'done'
       }
       if (runtime.lastToolAt && now - runtime.lastToolAt < TOOL_WINDOW) return 'tool'
-      if (runtime.running) return 'working'
+      if (runtime.running || runtime.globalRunning) return 'working'
       if (runtime.doneUntil && now < runtime.doneUntil) return 'done'
       return 'idle'
     }
@@ -3195,9 +3263,10 @@ window.__ModuleLoader__.load({
 
       // §11.1（审计标注「未证实」的兜底）：宿主不传 props.useSession 时，`running`
       // 永远是 false，于是 done 庆祝与 turnNotify（1.26 的头号功能）会静默失效。
-      // 用 /ping 的 hostPhase 边沿推导一轮的开始/结束——只在没有 session hook 时启用，
-      // 有 hook 时保持原语义（phase 只驱动表情，不驱动通知）。
-      if (!runtime.sessionHookSeen) {
+      // 用 /ping 的 hostPhase 边沿推导一轮的开始/结束——只在**没有任何**会话 hook 时启用。
+      // R6：根插槽的 useSessionStatus（globalHookSeen）优先；它观察的是全局会话表，
+      // 不依赖「输入框按钮是否挂载」，也不需要等 /ping 的 8s 采样。
+      if (!runtime.sessionHookSeen && !runtime.globalHookSeen) {
         const busy =
           runtime.hostPhase === 'working' ||
           runtime.hostPhase === 'thinking' ||
@@ -3462,7 +3531,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: authHeaders({ 'content-type': 'application/json' }),
             credentials: 'include',
             body: JSON.stringify(body),
             signal: ctrl ? ctrl.signal : undefined,
@@ -5419,9 +5488,12 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** slot 入口：把 PetOverlay 包进 boundary（渲染期异常不再让整个 slot 条目白屏） */
-    function PetRoot() {
-      return PetBoundary ? h(PetBoundary, null, h(PetOverlay)) : h(PetOverlay)
+    /** slot 入口：PetOverlay + 全局会话观测，一起包进 boundary（渲染期异常不再白屏） */
+    function PetRoot(props) {
+      const watcher = h(GlobalSessionWatcher, {
+        useSessionStatus: props && props.useSessionStatus,
+      })
+      return PetBoundary ? h(PetBoundary, null, h(PetOverlay), watcher) : h(PetOverlay, null, watcher)
     }
 
     /** 右键菜单：只做高频动作，设置还是走齿轮面板 */
@@ -5609,24 +5681,29 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 宿主会话状态观测（P3-2）。只渲染 null，副作用写进 runtime：
+     * 宿主会话状态观测（P3-2 / R6）。只渲染 null，副作用写进 runtime：
      * 一轮结束时触发庆祝与「跑完了」通知。
      *
-     * 宿主没传 useSession 时用一个恒定返回 false 的兜底 hook——hook 仍**无条件**调用，
-     * 调用顺序不变（这正是 P3-2 要避免的那个崩法）。此时「一轮在跑」由 tick 里的
-     * hostPhase 边沿兜底推导（见 60-behavior.js 的 §11.1 注释）。
+     * 两路观测、同一套边沿逻辑：
+     *   - 根插槽的 useSessionStatus（全局会话表，优先）——不依赖输入框按钮是否挂载，
+     *     也不需要等 /ping 的 8s 采样；这是 DSH 0.2 的官方全局标准 prop。
+     *   - session 作用域的 useSession（无全局 hook 时的退路，保持旧宿主可用）。
+     * 两路都没有时，tick 用 /ping 的 hostPhase 边沿兜底（见 60-behavior.js §11.1）。
+     * 兜底 hook 恒定返回空值，但 hook 仍**无条件**调用，避免 "Rendered more hooks"。
      */
     function useNoSession() {
       return false
     }
+    function useNoSessionStatus() {
+      return new Map()
+    }
 
-    function SessionWatcher({ useSession }) {
-      const hook = typeof useSession === 'function' ? useSession : useNoSession
-      if (typeof useSession === 'function') runtime.sessionHookSeen = true
-      const running = !!hook((s) => s && s.running)
+    /** 运行态的 true→false 边沿：done 窗口 + 庆祝 + 失焦通知。两路观测共用。 */
+    function useRunningWatcher(running, disabled) {
       // 事件联动：一轮跑完就庆祝。长活（>20s）她会跑到中间跳一段，
       // 短活只撒花；跳舞还要求窗口在前台 + 10 分钟冷却，免得打断你。
       useEffect(() => {
+        if (disabled) return
         const prev = runtime.lastRunning
         if (running && !prev) runtime.turnStartedAt = nowMs()
         if (!running && prev && runtime.turnStartedAt) {
@@ -5665,11 +5742,45 @@ window.__ModuleLoader__.load({
         runtime.lastRunning = running
         // 阶段机需要知道「会话是否在跑」；写在 render 里，tick/轮询共用
         runtime.running = running
-        // S2（2026-11-13 趋势审计反哺）：会话刚结束的这一拍立刻补拉一次 /ping，
-        // 把 done 相位窗口（4s）抢在轮询间隔（8s）之内——不做 SSE、不加协议。
+        // S2：会话刚结束的这一拍立刻补拉一次 /ping，把 done 相位窗口抢在轮询间隔之内。
         if (wasRunning && !running && typeof runtime.pollNow === 'function') runtime.pollNow()
         if (syncPhase()) notify()
-      }, [running])
+      }, [running, disabled])
+    }
+
+    function SessionWatcher({ useSession }) {
+      const hook = typeof useSession === 'function' ? useSession : useNoSession
+      if (typeof useSession === 'function') runtime.sessionHookSeen = true
+      const running = !!hook((s) => s && s.running)
+      // 有全局 hook 时让位：否则两路会对同一次结束各触发一遍庆祝/通知。
+      useRunningWatcher(running, !!runtime.globalHookSeen)
+      return null
+    }
+
+    /**
+     * 根插槽（shell.overlay）的全局观测：useSessionStatus 是
+     * ReadonlyMap<SessionId, { running, pendingInteraction, completionUnread }>。
+     * 任一会话在跑即视为 running；全局表变化会触发 React 重渲染。
+     */
+    function GlobalSessionWatcher({ useSessionStatus }) {
+      const hook = typeof useSessionStatus === 'function' ? useSessionStatus : useNoSessionStatus
+      if (typeof useSessionStatus === 'function') runtime.globalHookSeen = true
+      const statuses = hook((s) => s)
+      let running = false
+      try {
+        if (statuses && typeof statuses.values === 'function') {
+          for (const st of statuses.values()) {
+            if (st && st.running) {
+              running = true
+              break
+            }
+          }
+        }
+      } catch (e) {
+        running = false
+      }
+      runtime.globalRunning = running
+      useRunningWatcher(running, false)
       return null
     }
 
@@ -5864,6 +5975,13 @@ window.__ModuleLoader__.load({
             }
             clearLater()
             stopVoice()
+            // R9：悬停收起的延迟定时器也要随卸载清掉（否则卸载后最多多跑一次 notify）
+            try {
+              if (runtime.hoverTimer) clearTimeout(runtime.hoverTimer)
+              runtime.hoverTimer = null
+            } catch (e) {
+              /* ignore */
+            }
             // 2026-11-24 修订（P2-⑤）：跨设备状态回传的防抖定时器也要随卸载清掉，
             // 否则插件卸载后 500ms 内仍会发出一次 /state POST。
             try {
@@ -6084,7 +6202,12 @@ window.__ModuleLoader__.load({
                 /* ignore */
               }
             }, ms)
-            return fetch(url, { credentials: 'include', ...init, signal: c.signal }).finally(() => clearTimeout(t))
+            return fetch(url, {
+              credentials: 'include',
+              ...init,
+              headers: authHeaders(init && init.headers),
+              signal: c.signal,
+            }).finally(() => clearTimeout(t))
           }
           ;(async () => {
             try {
@@ -6132,6 +6255,8 @@ window.__ModuleLoader__.load({
         } catch (e) {
           /* ignore */
         }
+        // R4：把 5 份字典注册进宿主 locale（不可用时自动退回内置字典）
+        installLocaleDicts(ctx)
         ctx.effect(() => watchHostLang())
 
         /**
@@ -6156,7 +6281,7 @@ window.__ModuleLoader__.load({
 
         mountSlot(
           'shell.overlay',
-          { name: 'shell.overlay', id: 'dsh-pet', order: 200, label: t('panel.title'), locale: 'pet' },
+          { name: 'shell.overlay', id: 'dsh-pet', order: 200, label: () => t('panel.title'), locale: 'pet' },
           // P1-2：PetRoot = PetBoundary(PetOverlay)，渲染期异常回落到安全占位而不是白屏
           PetRoot,
         )
@@ -6164,7 +6289,7 @@ window.__ModuleLoader__.load({
         // 输入框右侧的常驻入口：宠物被挡住/藏起来时的唯一可靠入口
         mountSlot(
           'conversation.input.right',
-          { name: 'conversation.input.right', id: 'dsh-pet-toggle', order: 50, label: t('pet.toggle'), locale: 'pet' },
+          { name: 'conversation.input.right', id: 'dsh-pet-toggle', order: 50, label: () => t('pet.toggle'), locale: 'pet' },
           PetToggle,
         )
       },

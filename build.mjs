@@ -10,14 +10,14 @@
  *   - src/30-personas.js：在拼接前由 tools/gen-personas.cjs 从 pets/<id>/pack.json 生成
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { Script } from 'node:vm'
 
 const MARKER = '/* @locales */ {}'
 
 /** 形象数据源是 pets/，先重新生成 src/30-personas.js 再拼接 */
-function generatePersonas() {
-  const out = execFileSync(process.execPath, ['tools/gen-personas.cjs'], { encoding: 'utf8' })
-  process.stdout.write(out)
+async function generatePersonas() {
+  // 进程内执行，不 spawn：沙箱里 execFileSync 会 EPERM，且少一次进程更可复现。
+  await import('./tools/gen-personas.cjs')
 }
 
 function localeDict() {
@@ -39,7 +39,7 @@ function localeDict() {
   return dict
 }
 
-generatePersonas()
+await generatePersonas()
 
 // P3-10（2026-10-29 审计）：把 package.json 的 version 注入产物。
 // 客户端用它给资产 URL 加 ?v=（升级后不被 1 小时公共缓存钉在旧立绘上）。
@@ -90,7 +90,13 @@ if (dupes.length) {
 }
 
 writeFileSync('client.js', out)
-execFileSync(process.execPath, ['--check', 'client.js'])
+try {
+  // 进程内语法检查（替代 node --check 的 spawn，沙箱里也能跑）
+  new Script(out, { filename: 'client.js' })
+} catch (error) {
+  console.error('error: client.js 语法检查失败：' + ((error && error.message) || error))
+  process.exit(1)
+}
 
 const kb = (Buffer.byteLength(out) / 1024).toFixed(1)
 console.log(`client.js  ${parts.length} parts  ${out.split('\n').length} lines  ${kb} KB`)

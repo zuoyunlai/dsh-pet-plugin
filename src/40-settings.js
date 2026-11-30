@@ -74,7 +74,7 @@
         const body = JSON.stringify(payload)
         return fetch(stateEndpoint(), {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: authHeaders({ 'content-type': 'application/json' }),
           credentials: 'include',
           body,
         })

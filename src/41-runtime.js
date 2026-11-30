@@ -42,7 +42,11 @@
       activeAgent: '',
       // S2：由 99-entry 的轮询 effect 挂上来，用来「立刻补拉一次」
       pollNow: null,
-      running: false, // 宿主会话是否在跑（PetToggle 的 useSession 写进来）
+      running: false, // 宿主当前会话是否在跑（PetToggle 的 useSession 写进来）
+      // R6（2026-11-30 契约反哺）：根插槽的 useSessionStatus 观察到「任一会话在跑」。
+      // 与 running 分开存：有全局 hook 时它才是唯一运行态来源，避免两路互相覆盖。
+      globalRunning: false,
+      globalHookSeen: false,
       // 宿主是否真的传了 useSession（§11.1 未证实项兜底：没传时改用 /ping 的 phase 边沿推导）
       sessionHookSeen: false,
       doneUntil: 0, // 一轮刚结束的庆祝窗口

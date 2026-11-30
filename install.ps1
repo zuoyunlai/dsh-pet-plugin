@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 #  dsh-pet installer  (DeepSeek Harness local bundle)
 #
 #  Normal use: double-click install.cmd next to this file.
@@ -12,6 +12,10 @@
 #    1. adds "dsh-pet-plugin": "file:<this folder>" to the profile dependencies
 #    2. adds "dsh-pet-plugin" to dsh.profile.bundles (migrates the old @local row)
 #    3. runs pnpm install in the profile so node_modules really owns the package
+#
+#  Preferred install path is the host UI (Plugins -> Add plugin), which performs
+#  the same steps through plugin_manager/install_bundle. This script is the
+#  offline fallback for machines that cannot use that UI.
 #
 #  Step 1+3 matter: the desktop host reconciles the profile with pnpm, and a
 #  package that only sits in node_modules (without being a declared dependency)

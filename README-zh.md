@@ -67,11 +67,18 @@
 
 **通用插件**：不绑定任何一台机器的路径，也不带本地依赖。发布名 `dsh-pet-plugin`。
 
+**推荐路径：宿主 UI**——DSH → Plugins → Add plugin → 选本目录（或填包名 `dsh-pet-plugin`）。
+它等价于 `plugin_manager.install_bundle`：安装依赖、把 bundle 注册进 profile、失败回滚，一步到位。
+
+命令行安装（**只装依赖，不会自动启用 bundle**）：
+
 ```bash
 dsh plugin --profile desktop add dsh-pet-plugin   # 从 npm 装（发布后）
 ```
 
-从本地目录装（先完全退出 DSH）：
+`dsh plugin` 只把参数转发给 profile 里的 pnpm；装完还要把 `"dsh-pet-plugin"` 加进
+profile `package.json` 的 `dsh.profile.bundles`（或直接用上面的 UI），否则包在、插件不挂。
+
 语音的「甜」是可选增强——宿主上任意一个 python 装了 `edge-tts` 就能启用：
 
 ```bash
@@ -81,26 +88,22 @@ export DSH_PET_PYTHON=/path/to/python   # 不会自动找时显式指定
 
 没装也没关系：自动用系统语音（Windows 上是 Huihui，靠面板里的音高/语速调甜）。
 
-1. **完全退出 DSH**（profile 的 `package.json` 是 HMR 监听的，运行中写会把在途 turn 杀掉；
-   而且 bundle 本来也只在启动时加载）。
-2. **双击本目录里的 `install.cmd`**。不用开终端、不用管当前目录、不用碰执行策略。
-   非要用终端的话：
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\deepseek-harness\default-workspace\dsh-pet\install.ps1"
-   ```
-
-   必须在 **cmd 或新开的 PowerShell** 里执行。不要把 `ExecutionPolicy Bypass -File ...`
-   这一截粘进已经打开的 PowerShell 里——在那里 `ExecutionPolicy` 会被解析成
-   `Get-ExecutionPolicy`，报一个看不懂的「无法绑定参数 Scope」。
-3. 重新打开 DSH。
-
-脚本会：
+**离线兜底：双击本目录里的 `install.cmd`**（先完全退出 DSH）。脚本会做与 UI 相同的事：
 1. 在 profile `package.json` 的 `dependencies` 里加
    `"dsh-pet-plugin": "file:E:/Documents/deepseek-harness/default-workspace/dsh-pet"`
 2. 在 `dsh.profile.bundles` 里加一行 `dsh-pet-plugin`
 3. 在 profile 里跑 `pnpm install`，让 node_modules 真的拥有这个包
 4. 回读核对四件事（文件、bundles 行、依赖行、JSON 合法），任何一步不对就回滚
+
+非要用终端的话：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Documents\deepseek-harness\default-workspace\dsh-pet\install.ps1"
+```
+
+必须在 **cmd 或新开的 PowerShell** 里执行。不要把 `ExecutionPolicy Bypass -File ...`
+这一截粘进已经打开的 PowerShell 里——在那里 `ExecutionPolicy` 会被解析成
+`Get-ExecutionPolicy`，报一个看不懂的「无法绑定参数 Scope」。
 
 > **为什么必须是依赖而不是复制**：DSH 启动时会用 pnpm 校正 profile，
 > 只手工复制进 `node_modules` 的包**会在下一次启动时被清掉**（这也是你昨晚装好、
@@ -178,6 +181,9 @@ chrome --headless=new --screenshot=preview.png --window-size=1200,760 "file:///.
   与本次 `Host` 同源，或是桌面壳（`dsh-app://app`、`dsh-app://shell`）；带了
   `Sec-Fetch-Site` 就只接受 `same-origin`/`none`。三者都没有的非浏览器客户端放行
   —— 这是本机 HTTP 端点的固有限度，见下。
+- 变更端点（`/chat`、`/state`、`/tts`、`/tts/warm`）额外要求页面注入的 per-process
+  token（请求头 `x-dsh-pet-token`，随索引注入下发）；拿不到 token 的本地进程只能打
+  `/ping`、`/personas` 与 `/announce`。宿主有 `connection` 服务时，已认证 Peer 也可放行。
 - 语音合成是 `POST` 端点、直接回音频字节；不存在可以喂给 `<audio src>` 的 GET URL，
   所以页面（或本机其它进程）没法靠"指向一个地址"就让宿主合成。
 - 合成音频缓存在系统临时目录，上限在**每次合成后**复检（不是只在启动时），落盘走
@@ -188,11 +194,12 @@ chrome --headless=new --screenshot=preview.png --window-size=1200,760 "file:///.
 
 ## Known limits
 
-- **宿主版本**：在 dsh `0.2.1-alpha.2` 上开发与验证。它需要 `webServer` 服务，以及
-  `shell.overlay` / `conversation.input.right` 两个插槽——这些是 0.2 世代的 API，装在
-  0.1.x 上会「装上但挂不出来」（控制台会打一行说明）。`package.json` 里的 `engines.dsh`
-  只是声明，安装器并不强制；本插件也**刻意不声明** `@deepseek-ai/dsh-*` 的 peer 范围，
-  所以版本不匹配不会阻断安装。
+- **宿主版本**：在 dsh `0.2.1-alpha.2` 上开发，`0.2.2-rc.5` 上实测运行。它需要 `webServer`
+  服务，以及 `shell.overlay` / `conversation.input.right` 两个插槽——这些是 0.2 世代的 API。
+  `package.json` 声明了 `engines.dsh = ">=0.2.1-alpha.2 <0.3.0"` 与
+  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.3.0"`；宿主的
+  `plugin_manager` / `install_bundle` 会先看 `engines.dsh` 再看 DSH peer 范围，
+  **区间外会拦下安装与激活**（不是「装上但挂不出来」）。
 
 
 - 神经语音是**可选增强**：宿主得有 python + `edge_tts`，否则退回系统 `speechSynthesis`

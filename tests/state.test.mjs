@@ -24,14 +24,32 @@ test.after(() => killWorker())
 
 /* ---------------- 宿主侧台架（复制 host.test.mjs 的最小实现） ---------------- */
 
-function makeCtx() {
+function makeCtx(opts = {}) {
   const routes = new Map()
   const listeners = new Map()
   return {
     routes,
     webServer: {
       register({ path, handler }) {
-        routes.set(path, handler)
+        // R8：/state 现在要求 per-process token；台架自动补上页面拿到的那个。
+        const autoAuth = opts.autoAuth !== false
+        const wrapped = (req, res) => {
+          if (autoAuth && req && req.headers && !req.headers['x-dsh-pet-token']) {
+            const rows = []
+            const inject = listeners.get('webserver/index-inject')
+            if (inject) {
+              try {
+                inject(rows)
+              } catch (e) {
+                /* ignore */
+              }
+            }
+            const row = rows.find((r) => r.kind === 'global' && r.name === '__DSH_PET_TOKEN__')
+            if (row) req.headers = { ...req.headers, 'x-dsh-pet-token': row.value }
+          }
+          return handler(req, res)
+        }
+        routes.set(path, wrapped)
         return () => routes.delete(path)
       },
       tapIndex() {

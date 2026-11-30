@@ -99,7 +99,51 @@
       }
     }
 
+    /**
+     * R4（2026-11-30 契约反哺）：把字典注册进宿主的 ctx.locale，并优先用宿主翻译。
+     *
+     * DSH 的 Client locale 服务是正式通道：`register(ns, {en, zh, …})` 注册、`bind(ns)`
+     * 取一个「调用时读当前语言」的 t，slot 的 `locale: 'pet'` 也才有意义（渲染器据此
+     * 合成 `t` 席）。宿主不可用（老版本 / 测试桩）时退回内置字典 + `<html lang>` 嗅探。
+     */
+    let PET_T = null
+
+    function installLocaleDicts(ctx) {
+      try {
+        // 可选服务统一走 ctx.get：Client 插件只 inject 了 slots，locale 不存在时
+        // 整个插槽仍要能挂（旧宿主）。直接读 ctx.locale 属性会抛，也会被静态检查记成未声明依赖。
+        const locale = typeof ctx.get === 'function' ? ctx.get('locale') : null
+        if (!locale) return false
+        if (typeof locale.register !== 'function' || typeof locale.bind !== 'function') return false
+        const dicts = {}
+        for (const lang of PET_LANGS) {
+          if (PET_LOCALES[lang]) dicts[lang] = PET_LOCALES[lang]
+        }
+        if (!Object.keys(dicts).length) return false
+        // 注册本身是可回收资源：ctx.effect 的返回函数会调用 register 的 disposer。
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => locale.register('pet', dicts))
+        } else {
+          locale.register('pet', dicts)
+        }
+        PET_T = locale.bind('pet')
+        return true
+      } catch (e) {
+        PET_T = null
+        return false
+      }
+    }
+
     function t(key, vars) {
+      // 宿主 locale 优先（它已经处理了回退链与 {name} 插值）
+      if (PET_T) {
+        try {
+          const host = PET_T(key, vars)
+          if (host && host !== key) return host
+        } catch (e) {
+          /* 宿主翻译异常：退回内置字典 */
+        }
+      }
       const d = PET_LOCALES[PET_LANG] || PET_LOCALES.en
       let out = (d && d[key]) || PET_LOCALES.en[key] || key
       if (vars) {

@@ -211,3 +211,18 @@ test('P1-1：藏起来后样式表仍在（🐾 按钮不会变成裸 button）'
   assert.equal(petApi.runtime.stage, null, '隐藏时 stage 必须一起清掉（P2-9）')
   assert.equal(petApi.runtime.panelOpen, false, '隐藏时面板状态必须一起清掉（P2-9）')
 })
+
+test('R6 根插槽的 useSessionStatus 驱动 globalRunning', async () => {
+  const statuses = new Map([['s1', { running: true }]])
+  root.render(
+    React.createElement(PetOverlay, {
+      sessionId: 'session-1',
+      useSessionStatus: (select) => select(statuses),
+    })
+  )
+  await waitFor(() => petApi.runtime.globalRunning === true, 'globalRunning 应被全局会话表置位')
+  assert.equal(petApi.runtime.globalHookSeen, true)
+  // 换回普通渲染（没有全局 hook）：running 必须回落，不能残留
+  root.render(React.createElement(PetOverlay, { sessionId: 'session-1' }))
+  await waitFor(() => petApi.runtime.globalRunning === false, '去掉 hook 后不应残留 running')
+})

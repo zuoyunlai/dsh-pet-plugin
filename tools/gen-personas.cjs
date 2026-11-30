@@ -107,13 +107,19 @@ function generate() {
   return out
 }
 
+// 既可 `node tools/gen-personas.cjs` 单独跑，也可被 build.mjs `import()` 进程内复用。
+// 被导入时不能 process.exit（会把 build 一起结束），所以退出只在直接运行时发生。
+const isMain = require.main === module
+module.exports = { generate, packIds, OUT }
+
 const generated = generate()
 const check = process.argv.includes('--check')
 const current = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : ''
 
 if (generated === current) {
   console.log('gen-personas: 与现有 src/30-personas.js 逐字节一致（' + packIds().length + ' 个 pack）')
-  process.exit(0)
+  if (isMain) process.exit(0)
+  return
 }
 
 if (check) {
@@ -128,7 +134,8 @@ if (check) {
       break
     }
   }
-  process.exit(1)
+  if (isMain) process.exit(1)
+  throw new Error('gen-personas: src/30-personas.js 与 pets/ 不一致')
 }
 
 fs.writeFileSync(OUT, generated)

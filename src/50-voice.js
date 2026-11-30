@@ -186,7 +186,7 @@
       }
       const res = await fetch(base + '/dsh-pet/tts', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: authHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify(body),
       })
       if (!res.ok) throw new Error('tts http ' + res.status)
@@ -400,7 +400,7 @@
             try {
               const res = await fetch(warmBase + '/dsh-pet/tts/warm', {
                 method: 'POST',
-                headers: { 'content-type': 'application/json' },
+                headers: authHeaders({ 'content-type': 'application/json' }),
                 credentials: 'include',
                 body: JSON.stringify(item.body),
               })

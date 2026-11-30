@@ -12,7 +12,7 @@ import Schema from '@deepseek-ai/schemastery'
 // 2026-10-29 审计 P3-1：死导入清掉（readdir / unlink / existsSync / readdirSync / spawn /
 // tmpdir / homedir / dirname 从未使用；chmod 是 P2-13 新增的）。
 import { readFile, writeFile, mkdir, stat, rename, realpath, chmod } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { join, basename, sep } from 'node:path'
 import {
@@ -173,10 +173,24 @@ export function apply(ctx, config) {
   // 斜杠命令 → /ping 下发 → 客户端消费（序号递增，避免重复执行）
   let petCommand = ''
   let petCommandSeq = 0
+  // —— 宿主实时事件面（0.2.2-rc.5 的 Event 目录核实）——
+  //   tools/result(exec, result)             工具结束；exec.name / result.isError
+  //   agent/status({agent, status})           'idle' ⇄ 'running'
+  //   agent/assistant-stream({agent, frame})  frame.type: start | chunk | end；
+  //                                           chunk.chunk.type 区分 reasoning-delta / text-delta
+  //   agent/error({agent, turn, step, error}) 步骤/轮次报错
+  //
+  // 反面教材（1.28.0 踩过）：turn/start、step/start、tool/call、assistant/message、turn/end、
+  // tool/result（单数）都是 **SessionEvent 类型**——写进会话日志、经 session/event 广播，
+  // 不是 Cordis 事件。用 ctx.on 订阅它们永远不会触发，阶段机于是只剩 tools/result 一态。
+  const LIFECYCLE_EVENTS = ['tools/result', 'agent/status', 'agent/assistant-stream', 'agent/error']
+  const seen = (name) => {
+    eventSeen[name] = (eventSeen[name] || 0) + 1
+  }
   try {
     if (typeof ctx.on === 'function') {
       ctx.on('tools/result', (exec, result) => {
-        eventSeen['tools/result'] = (eventSeen['tools/result'] || 0) + 1
+        seen('tools/result')
         try {
           noteTool(exec && exec.name, !!(result && result.isError))
           projectPhase('tool', exec && (exec.agent || exec.agentId))
@@ -184,53 +198,55 @@ export function apply(ctx, config) {
           /* ignore */
         }
       })
-      // 兼容旧宿主：形如 { toolName, ok } 的单数事件
-      ctx.on('tool/result', (payload) => {
-        eventSeen['tool/result'] = (eventSeen['tool/result'] || 0) + 1
+      ctx.on('agent/status', (payload) => {
+        seen('agent/status')
         try {
-          const name =
-            (payload && (payload.toolName || payload.tool || payload.name)) || ''
-          noteTool(name, !!(payload && (payload.error || payload.ok === false)))
-          projectPhase('tool')
+          const status = payload && payload.status
+          if (status === 'running') projectPhase('working', payload && payload.agent)
+          else if (status === 'idle') projectPhase('done', payload && payload.agent)
         } catch (e) {
           /* ignore */
         }
       })
-      // —— 生命周期事件（R-02）：逐个注册、逐个计数。事件名按宿主 0.2 世代
-      // 事件面约定（与 tools/result 同族）；宿主若不认识某个名字，收不到即可，
-      // 20s 自检会把「一直为 0 的事件」写进日志，装上即可验证。
-      const lifecycle = [
-        ['turn/start', (agent) => projectPhase('working', agent)],
-        ['step/start', (agent) => { if (hostPhase !== 'tool') projectPhase('working', agent) }],
-        ['tool/call', (agent) => projectPhase('tool', agent)],
-        ['assistant/message', (agent) => projectPhase('review', agent)],
-        ['turn/end', (agent) => projectPhase('done', agent)],
-      ]
-      for (const [name, fn] of lifecycle) {
-        ctx.on(name, (...args) => {
-          eventSeen[name] = (eventSeen[name] || 0) + 1
-          try {
-            fn(...args)
-          } catch (e) {
-            /* ignore */
+      ctx.on('agent/assistant-stream', (payload) => {
+        seen('agent/assistant-stream')
+        try {
+          const frame = payload && payload.frame
+          if (!frame) return
+          if (frame.type === 'start') projectPhase('thinking', payload.agent)
+          else if (frame.type === 'end') projectPhase('review', payload.agent)
+          else if (frame.type === 'chunk' && frame.chunk) {
+            if (frame.chunk.type === 'text-delta') projectPhase('review', payload.agent)
+            else if (frame.chunk.type === 'reasoning-delta') projectPhase('thinking', payload.agent)
           }
-        })
-      }
+        } catch (e) {
+          /* ignore */
+        }
+      })
+      ctx.on('agent/error', (payload) => {
+        seen('agent/error')
+        try {
+          lastErrorAt = Date.now()
+          projectPhase('error', payload && payload.agent)
+        } catch (e) {
+          /* ignore */
+        }
+      })
     }
   } catch (e) {
     /* 事件面不可用就跳过 */
   }
-  // 自检（R22）：装好 20s 后仍然一次都没收到工具事件，写一行明确日志。
-  // 不阻塞、不重试，只是让「阶段机没数据」这件事在日志里可见，而不是静默。
+  // 自检（R22）：装好 20s 后一条事件都没收到，写一行带计数的日志。
+  // 不阻塞、不重试，让「阶段机没数据」在日志里可见，而不是静默。
   toolProbe = setTimeout(() => {
-    if (disposed || toolEventsSeen) return
-    const dead = ['tools/result', 'turn/start', 'step/start', 'tool/call', 'assistant/message', 'turn/end']
-      .filter((n) => !eventSeen[n])
+    if (disposed) return
+    const counts = LIFECYCLE_EVENTS.map((n) => n + '=' + (eventSeen[n] || 0)).join(' ')
+    if (eventSeen['tools/result'] || eventSeen['agent/status'] || eventSeen['agent/assistant-stream']) return
     try {
       console.warn(
-        '[dsh-pet] 没有观察到宿主工具事件（tools/result）：阶段机将只有 idle/working/speak/done 四态。' +
-          ' 若宿主版本不同，请核对事件名。' +
-          (dead.length ? '（同样未收到：' + dead.join(', ') + '）' : ''),
+        '[dsh-pet] 宿主事件自检（20s）：' +
+          counts +
+          '。若长期全为 0，阶段机只能靠 /ping 的时间戳与本地推导；请核对宿主事件名。',
       )
     } catch (e) {
       /* ignore */
@@ -490,7 +506,39 @@ export function apply(ctx, config) {
     return site === 'same-origin' || site === 'none'
   }
 
-  const applyGate = (req, res, { allowCrossSite }) => {
+  // R8（2026-11-30 契约反哺）：每个进程一份随机 token，经索引注入下发给页面。
+  // 变更端点（chat / state / tts / tts/warm）要求「token 或 DSH connection 已认证 Peer」；
+  // /announce 保留为脚本入口（30 次/分钟限流），/ping /personas /assets 只读不鉴权。
+  const authToken = randomBytes(24).toString('hex')
+  const headerOf = (headers, name) => {
+    if (!headers) return ''
+    const raw = headers[name]
+    if (typeof raw === 'string') return raw
+    if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0]
+    return ''
+  }
+  const tokenOk = (req) => {
+    const given = headerOf(req.headers, 'x-dsh-pet-token')
+    if (!given || given.length !== authToken.length) return false
+    try {
+      return timingSafeEqual(Buffer.from(given), Buffer.from(authToken))
+    } catch (e) {
+      return false
+    }
+  }
+  const peerOk = (req) => {
+    try {
+      const conn = typeof ctx.get === 'function' ? ctx.get('connection') : null
+      if (!conn || typeof conn.admit !== 'function') return false
+      const admission = conn.admit({ headers: req.headers || {} })
+      return !!(admission && admission.peer)
+    } catch (e) {
+      return false
+    }
+  }
+  const authenticated = (req) => tokenOk(req) || peerOk(req)
+
+  const applyGate = (req, res, { allowCrossSite, auth }) => {
     const reqOrigin = req.headers && req.headers.origin
     const ok =
       hostAllowed(req) &&
@@ -500,7 +548,7 @@ export function apply(ctx, config) {
       res.setHeader('access-control-allow-origin', reqOrigin)
       res.setHeader('access-control-allow-credentials', 'true')
       res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
-      res.setHeader('access-control-allow-headers', 'content-type')
+      res.setHeader('access-control-allow-headers', 'content-type, x-dsh-pet-token')
       res.setHeader('vary', 'origin')
     }
     if (req.method === 'OPTIONS') {
@@ -513,11 +561,19 @@ export function apply(ctx, config) {
       res.end(JSON.stringify({ error: 'forbidden' }))
       return true
     }
+    if (auth && !authenticated(req)) {
+      res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: 'unauthorized' }))
+      return true
+    }
     return false
   }
 
   /** 变更类端点：三道闸全开（Host / Origin / Sec-Fetch-Site） */
   const applyCors = (req, res) => applyGate(req, res, { allowCrossSite: false })
+
+  /** 变更 + 鉴权：token 或 DSH connection 的已认证 Peer（二选一） */
+  const applyCorsAuth = (req, res) => applyGate(req, res, { allowCrossSite: false, auth: true })
 
   /**
    * 只读资产闸（2026-10-29 审计 P1-4）：只要求 Host 与 Origin 合法，**不强制**
@@ -556,13 +612,16 @@ export function apply(ctx, config) {
       // S1：按 agent 的相位投影；activeAgent 为空表示宿主没给归属信息（旧宿主）
       activeAgent,
       phaseByAgent: Object.fromEntries(phaseByAgent),
-      // N1（2026-11-13 趋势审计反哺）：两个事件名分开计数。
-      // 旧版只报一个 'ok'，两个监听计入同一计数——宿主同时发两者时「看着接上了」，
-      // 实际是同一件事被记了两遍。分列后才能判断到底哪个事件面在生效。
+      // N1（2026-11-13 趋势审计反哺）：事件面分开计数。
+      // R2（2026-11-30 契约反哺）：只统计真实存在的事件名；死订阅已删除。
       toolEventsBy: {
         'tools/result': eventSeen['tools/result'] || 0,
-        'tool/result': eventSeen['tool/result'] || 0,
       },
+      // 每个实时事件的命中数：装上就能确认订阅名是否有效，不用等日志
+      events: LIFECYCLE_EVENTS.reduce((out, n) => {
+        out[n] = eventSeen[n] || 0
+        return out
+      }, {}),
       // 公告（R-03）：序号递增，客户端按序号消费（同 commandSeq 机制）
       announce: petAnnounce,
       // 斜杠命令（F3）：序号递增，客户端按序号消费，重复轮询不会重放
@@ -599,7 +658,7 @@ export function apply(ctx, config) {
   }
 
   const chatHandler = async (req, res) => {
-    if (applyCors(req, res)) return
+    if (applyCorsAuth(req, res)) return
 
     if (req.method !== 'POST') {
       reply(res, 405, { error: 'method-not-allowed' })
@@ -724,14 +783,27 @@ export function apply(ctx, config) {
     try {
       let out = ''
       let finish = null
-      // S7：留空就不传这两个键，让宿主用它当前的默认路由。
-      // 2026-11-24 修订（P0）：实测部分宿主的 llm 服务对「无 provider/model 的
-      // stream」直接回 NO_ADAPTER——「跟随宿主当前路由」并不是所有宿主都实现了。
-      // 留空首发失败（NO_ADAPTER）时回落一次 deepseek-account/deepseek-flash：
-      // 仅这一次、仅留空时；显式配了路由的用户不受影响。
+      // R3（2026-11-30 契约反哺）：`GenerateOptions.provider/model` 是必填字段。
+      // 「跟随宿主当前路由」的正确读法是 `agentDefaultModel.currentSelection()`，
+      // 而不是省略字段——部分宿主会直接回 NO_ADAPTER（1.28.0 的实测坑）。
       const route = {}
       if (cfg.provider) route.provider = cfg.provider
       if (cfg.model) route.model = cfg.model
+      if (!route.provider && !route.model) {
+        try {
+          const picker = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : null
+          if (picker && typeof picker.currentSelection === 'function') {
+            const sel = picker.currentSelection()
+            if (sel && sel.provider && sel.model) {
+              route.provider = sel.provider
+              route.model = sel.model
+              if (sel.reasoningEffort) route.reasoningEffort = sel.reasoningEffort
+            }
+          }
+        } catch (e) {
+          /* 旧宿主没有该服务：保持留空，走 NO_ADAPTER 兜底 */
+        }
+      }
       const consume = async (rt) => {
         let text = ''
         let fin = null
@@ -762,7 +834,7 @@ export function apply(ctx, config) {
         !route.provider && !route.model
       ) {
         try {
-          console.warn('[dsh-pet] 留空路由得到 NO_ADAPTER，回落 deepseek-account/deepseek-flash 重试一次')
+          console.warn('[dsh-pet] 宿主没有可用的默认路由，回落 deepseek-account/deepseek-flash 重试一次')
         } catch (e) {
           /* ignore */
         }
@@ -822,22 +894,60 @@ export function apply(ctx, config) {
     }
   }
 
-  // 把绝对地址注入页面：桌面壳里相对路径可能到不了宿主路由。
-  ctx.effect(() =>
-    ctx.webServer.tapIndex((html) => {
+  // R5（2026-11-30 契约反哺）：索引注入走结构化行（webserver/index-inject），
+  // 不再用 tapIndex 逃生口——dsh-host-webserver 只为「行表达不了的 markup」保留 tap，
+  // 静态部署只携带行、不携带原始 tap。`{kind:'global'}` 会渲染成
+  // `globalThis["name"] = value`，放在 head 里、先于客户端模块执行。
+  ctx.effect(() => {
+    if (typeof ctx.on !== 'function') return () => {}
+    const off = ctx.on('webserver/index-inject', (table) => {
+      if (!Array.isArray(table)) return
+      let origin = ''
+      try {
+        origin = ctx.webServer.getOrigin()
+      } catch (e) {
+        return
+      }
+      if (!origin) return
+      table.push({ kind: 'global', name: '__DSH_PET_BASE__', value: origin })
+      table.push({ kind: 'global', name: '__DSH_PET_API__', value: origin + '/dsh-pet/chat' })
+      table.push({ kind: 'global', name: '__DSH_PET_TOKEN__', value: authToken })
+    })
+    return () => {
+      try {
+        if (typeof off === 'function') off()
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  })
+
+  // 0.2.1 兼容兜底：老宿主不认 webserver/index-inject 时，经典 tap 仍能注入
+  // 同一组全局值（含 token）。两者都可用时值相同，重复赋值无副作用。
+  ctx.effect(() => {
+    if (!ctx.webServer || typeof ctx.webServer.tapIndex !== 'function') return () => {}
+    const off = ctx.webServer.tapIndex((html) => {
       let origin = ''
       try {
         origin = ctx.webServer.getOrigin()
       } catch (e) {
         return html
       }
-      const url = origin + '/dsh-pet/chat'
+      if (!origin) return html
       const tag =
-        `<script>window.__DSH_PET_API__=${JSON.stringify(url)};` +
-        `window.__DSH_PET_BASE__=${JSON.stringify(origin)}</script>`
+        `<script>globalThis.__DSH_PET_BASE__=${JSON.stringify(origin)};` +
+        `globalThis.__DSH_PET_API__=${JSON.stringify(origin + '/dsh-pet/chat')};` +
+        `globalThis.__DSH_PET_TOKEN__=${JSON.stringify(authToken)}</script>`
       return html.includes('</head>') ? html.replace('</head>', tag + '</head>') : tag + html
-    }),
-  )
+    })
+    return () => {
+      try {
+        if (typeof off === 'function') off()
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  })
 
   // 宠物贴图：从包内 assets/ 直接读，只放行白名单扩展名，路径只取 basename。
   // 只读资产走 applyAssetCors（不强制 Sec-Fetch-Site）：<img>/<video> 的 no-cors
@@ -997,7 +1107,7 @@ export function apply(ctx, config) {
     return false
   }
   const stateHandler = async (req, res) => {
-    if (applyCors(req, res)) return
+    if (applyCorsAuth(req, res)) return
     if (req.method === 'GET') {
       reply(res, 200, { ok: true, state: await readHostState() })
       return
@@ -1159,7 +1269,7 @@ export function apply(ctx, config) {
   // 只接受 POST：GET 版本会让任意网页（甚至本机任意进程）用一句 <audio src> 就驱动合成。
   // 客户端改为 fetch 拿 blob 再 createObjectURL，所以不再需要可被直接当作 URL 的端点。
   const ttsHandler = async (req, res) => {
-    if (applyCors(req, res)) return
+    if (applyCorsAuth(req, res)) return
     if (req.method !== 'POST') {
       reply(res, 405, { error: 'method-not-allowed' })
       return
@@ -1226,7 +1336,7 @@ export function apply(ctx, config) {
   }
 
   const warmHandler = async (req, res) => {
-    if (applyCors(req, res)) return
+    if (applyCorsAuth(req, res)) return
     if (req.method !== 'POST') {
       reply(res, 405, { error: 'method-not-allowed' })
       return
@@ -1297,16 +1407,11 @@ export function apply(ctx, config) {
     // 部分宿主/测试桩只把 tools 挂成属性，做属性兜底，两者都拿不到再跳过。
     let toolsSvc = null
     try {
+      // R9：可选服务统一走 ctx.get；不要直接读 ctx.tools 属性（未 inject 时会抛，
+      // 只是被 catch 掩盖了，plugin_doctor 也会把它当作未声明依赖）。
       toolsSvc = typeof ctx.get === 'function' ? ctx.get('tools') : null
     } catch (e) {
       toolsSvc = null
-    }
-    if (!toolsSvc) {
-      try {
-        toolsSvc = ctx.tools || null
-      } catch (e) {
-        toolsSvc = null
-      }
     }
     if (toolsSvc && typeof toolsSvc.register === 'function') {
       ctx.effect(() =>

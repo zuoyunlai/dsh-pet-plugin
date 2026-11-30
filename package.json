@@ -1,6 +1,6 @@
 {
   "name": "dsh-pet-plugin",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "description": "DSH 桌面伴侣插件：五只超写实立绘（表情 + 动作序列）、主动说话与神经音色、小输入框单聊（一次性模型调用，不进会话）。",
   "type": "module",
   "main": "index.js",
@@ -82,12 +82,19 @@
         "web"
       ],
       "dshReleases": {
-        "0.2.1-rc.2": "unknown"
+        "0.2.1-rc.2": "unknown",
+        "0.2.2-rc.5": "tested"
       },
       "dshOperations": {
         "0.2.1-rc.2": {
           "install": "unknown",
           "start": "unknown",
+          "uninstall": "unknown",
+          "rollback": "unknown"
+        },
+        "0.2.2-rc.5": {
+          "install": "unknown",
+          "start": "tested",
           "uninstall": "unknown",
           "rollback": "unknown"
         }

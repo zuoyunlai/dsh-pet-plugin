@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.29.0 — 2026-11-30
+
+> 依据 `docs/FANFEED-2026-11-30-dsh-contract.md`（对照 DSH 0.2.2-rc.5 的活体目录与源码）。
+> 全部条目都有回归用例；发版按 `CONTRIBUTING.md`：main → Test 绿 → tag → draft Release。
+
+### P1：事件面（R2）
+
+- 删除 6 个永远不触发的订阅（`tool/result`、`turn/start`、`step/start`、`tool/call`、
+  `assistant/message`、`turn/end`——它们是 SessionEvent 类型，不是 Cordis 事件）。
+- 改用真实实时事件：`agent/status`（running/working、idle/done）、
+  `agent/assistant-stream`（start/chunk/end → thinking/review）、`agent/error`、`tools/result`。
+- `/ping` 增 `events`（每个实时事件的命中数）；20s 自检改为打印全量计数。
+
+### P1：文档与版本声明（R1）
+
+- 两份 README 改为「`engines.dsh` / DSH peer 都声明了，区间外会被安装器拦下」；
+  安装主路径改为 Plugins → Add plugin / `install_bundle`，并注明 `dsh plugin add`
+  只装依赖、不会启用 bundle。
+- `dsh.compatibility.dshReleases/dshOperations` 更新到 0.2.2-rc.5。
+
+### P2：LLM 路由（R3）
+
+- 留空时读 `agentDefaultModel.currentSelection()` 并传 provider/model/reasoningEffort；
+  硬编码 `deepseek-account/deepseek-flash` 只作为「宿主也没有默认路由」的最后兜底。
+
+### P2：客户端 i18n（R4）
+
+- 客户端把 5 份字典注册进 `ctx.locale`（命名空间 `pet`）并优先用 `bind('pet')`；
+  slot 的 `label` 改为 thunk，跟随宿主语言；`<html lang>` 嗅探保留为兜底。
+- 可选服务走 `ctx.get('locale')`，旧宿主/测试桩仍可挂。
+
+### P2：索引注入（R5）
+
+- 首选 `webserver/index-inject` 的 `{kind:'global'}` 行（BASE/API/TOKEN），静态部署也能携带；
+  `tapIndex` 降级为 0.2.1 老宿主的兜底（同一组值）。
+
+### P2：全局会话 hooks（R6）
+
+- 根插槽新增 `GlobalSessionWatcher`：`useSessionStatus` 驱动 `globalRunning` 与
+  done 边沿（庆祝/通知）；有全局 hook 时停用 `useSession`/phase 边沿的旧兜底。
+
+### P2：鉴权（R8）
+
+- 变更端点新增 per-process token（`x-dsh-pet-token`，索引注入下发）；宿主有
+  `connection` 服务时接受已认证 Peer；`/announce` 仍是脚本入口。
+
+### P3
+
+- `ctx.tools` 属性兜底删除，统一 `ctx.get('tools')`（plugin_doctor K1 转 PASS）。
+- home 解析收敛到 `lib/home.js`（`DSH_HOME` 空白视为未设），registry/tts 复用。
+- 卸载时清 `hoverTimer`。
+- `build.mjs` 改为进程内生成 + `vm.Script` 语法检查（沙箱里不再因 spawn EPERM 失败）；
+  `tools/gen-personas.cjs` 支持被 import（不再 `process.exit` 掉 build）。
+
+**验证**：`node --test` 全量 196 tests / 186 pass / 9 fail（全部是 `push-api.test.mjs`
+在沙箱里 `spawnSync git EPERM`，环境性）/ 1 skip；`smoke` 通过；
+`plugin_doctor` 25 PASS / 3 WARN / 5 SKIP（K3 部分误报、K4 误报、X1 预期）。
+
 ## 1.28.0 — 2026-11-13
 
 > 依据 `FANFEED-2026-11-13-v1.27.1-趋势审计反哺.md`（趋势审计 9 条 + 1 条新发现）。
