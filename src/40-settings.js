@@ -45,8 +45,7 @@
     }
 
     function stateEndpoint() {
-      const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
-      return base + '/dsh-pet/state'
+      return petBase() + '/dsh-pet/state'
     }
 
     function scheduleStatePush(delay) {

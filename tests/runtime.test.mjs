@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeEnv } from './harness.mjs'
@@ -759,4 +759,108 @@ test('R4 客户端把字典注册进 ctx.locale 并优先用宿主翻译', () =>
     assert.ok(regs[0].dicts[lang], '缺少字典 ' + lang)
   }
   assert.equal(env.api.text('panel.title'), 'host:pet:panel.title')
+})
+
+/* ---------------- 2026-12-15：DSH 0.3.0-rc.2 桌面壳基址回归 ---------------- */
+
+const PET_ORIGIN = 'http://127.0.0.1:4314'
+
+function baseFetchHandler(url) {
+  const u = String(url)
+  if (u.indexOf('/dsh-pet/chat') >= 0) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ reply: '收到' }),
+    })
+  }
+  if (u.indexOf('/dsh-pet/personas') >= 0) {
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, personas: [] }) })
+  }
+  if (u.indexOf('/dsh-pet/state') >= 0) {
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, state: {} }) })
+  }
+  if (u.indexOf('/dsh-pet/tts/status') >= 0) {
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ available: true }) })
+  }
+  if (u === '/dsh-pet/tts') {
+    return Promise.resolve({ ok: true, status: 200, blob: async () => ({ size: 8, type: 'audio/mpeg' }) })
+  }
+  return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) })
+}
+
+test('0.3.0-rc.2 桌面壳：注入绝对地址时仍全部走 dsh-app 相对路径', async () => {
+  const env = makeEnv({
+    protocol: 'dsh-app:',
+    windowGlobals: {
+      __DSH_PET_BASE__: PET_ORIGIN,
+      __DSH_PET_API__: PET_ORIGIN + '/dsh-pet/chat',
+      __DSH_PET_TOKEN__: 'pet-token',
+    },
+    fetchHandler: baseFetchHandler,
+  })
+  await new Promise((r) => setImmediate(r))
+
+  assert.equal(env.api.petBase(), '', 'dsh-app: 必须忽略注入的绝对 origin')
+  assert.equal(env.api.petApiUrl(), '/dsh-pet/chat')
+  const art = env.api.assetUrl('pet-violet-idle.webp')
+  assert.ok(art.indexOf('/dsh-pet/assets/pet-violet-idle.webp') === 0, '贴图应走相对路径：' + art)
+  assert.ok(art.indexOf(PET_ORIGIN) < 0, '贴图不能直连 127.0.0.1：' + art)
+
+  // 启动即拉 ping / personas / state：全部必须是相对地址，不能直连宿主端口
+  assert.ok(env.fetchLog.some((f) => f.url === '/dsh-pet/ping'), '缺少相对 /ping 请求')
+  assert.ok(env.fetchLog.some((f) => f.url === '/dsh-pet/personas'))
+  assert.ok(env.fetchLog.some((f) => f.url === '/dsh-pet/state'))
+  for (const f of env.fetchLog) {
+    assert.ok(!/^https?:\/\//i.test(f.url), '桌面壳内出现绝对直连：' + f.url)
+  }
+
+  // 单聊：相对路径 + 仍带 per-process token 头
+  const reply = await env.api.chatWithPet('在吗')
+  assert.equal(reply, '收到')
+  const chat = env.fetchLog.find((f) => f.url === '/dsh-pet/chat')
+  assert.ok(chat, '单聊必须走相对 /dsh-pet/chat')
+  assert.equal(chat.headers['x-dsh-pet-token'], 'pet-token', 'token 头不能在相对路径改造中丢失')
+
+  // 神经音色探测（说话时触发）：同样不能绝对直连
+  env.api.runtime.visible = false
+  env.api.runtime.petOffscreen = false
+  env.api.runtime.rootEl = {}
+  env.api.showPet('appear')
+  env.api.bubble('测试神经音色探测', null, 'announce')
+  await new Promise((r) => setImmediate(r))
+  assert.ok(env.fetchLog.some((f) => f.url === '/dsh-pet/tts/status'), 'tts/status 应走相对路径')
+  for (const f of env.fetchLog) {
+    assert.ok(!/^https?:\/\//i.test(f.url), '音色路径里出现绝对直连：' + f.url)
+  }
+})
+
+test('Web profile：宿主注入的绝对 origin 继续生效（不改旧行为）', async () => {
+  const env = makeEnv({
+    protocol: 'http:',
+    windowGlobals: {
+      __DSH_PET_BASE__: PET_ORIGIN,
+      __DSH_PET_API__: PET_ORIGIN + '/dsh-pet/chat',
+    },
+    fetchHandler: baseFetchHandler,
+  })
+  await new Promise((r) => setImmediate(r))
+
+  assert.equal(env.api.petBase(), PET_ORIGIN)
+  assert.equal(env.api.petApiUrl(), PET_ORIGIN + '/dsh-pet/chat')
+  const art = env.api.assetUrl('pet-violet-idle.webp')
+  assert.ok(art.indexOf(PET_ORIGIN + '/dsh-pet/assets/pet-violet-idle.webp') === 0, art)
+  assert.ok(env.fetchLog.some((f) => f.url === PET_ORIGIN + '/dsh-pet/ping'))
+  assert.equal(await env.api.chatWithPet('在吗'), '收到')
+  assert.ok(env.fetchLog.some((f) => f.url === PET_ORIGIN + '/dsh-pet/chat'))
+})
+
+test('桌面壳基址治理：src 里只有 petBase/petApiUrl 读取注入的绝对地址', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const dir = join(here, '..', 'src')
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.js') && n !== '10-util.js')) {
+    const code = readFileSync(join(dir, f), 'utf8')
+    assert.ok(code.indexOf('__DSH_PET_BASE__') < 0, f + ' 仍直接读取 __DSH_PET_BASE__，应改用 petBase()')
+    assert.ok(code.indexOf('__DSH_PET_API__') < 0, f + ' 仍直接读取 __DSH_PET_API__，应改用 petApiUrl()')
+  }
 })

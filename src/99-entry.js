@@ -73,6 +73,11 @@
             noteClipDuration,
             PetArt,
             CSS,
+            // 2026-12-15：桌面壳基址回归用（与线上渲染走同一入口）
+            petBase,
+            petApiUrl,
+            assetUrl,
+            chatWithPet,
             // 自检用：当前语言 + 任意心情会抽到的那句台词 / 当前生效的文案
             lang: () => PET_LANG,
             lineFor: (mood) => randomLine(mood || 'appear'),
@@ -226,7 +231,7 @@
         ctx.effect(() => {
           let stop = false
           // 1.10.0 起 /api 前缀已删除，只剩这一个相对路径 + 注入的绝对地址
-          const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+          const base = petBase()
           // 去重（R-05）：base 为空（网页版无注入）时两个地址相同，
           // 不去重会让失败轮询白跑一遍 8s 预算（chatWithPet 同款写法）
           const urls = []
@@ -396,7 +401,7 @@
         // state：宿主有 → 宿主优先合并；宿主空 → 本地状态推上云（$DSH_HOME），换浏览器/设备不失忆。
         ctx.effect(() => {
           let stop = false
-          const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+          const base = petBase()
           const withTimeout = (url, ms, init) => {
             if (typeof AbortController !== 'function') return fetch(url, init)
             const c = new AbortController()

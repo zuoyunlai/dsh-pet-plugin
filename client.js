@@ -31,9 +31,36 @@ window.__ModuleLoader__.load({
      * 用途（P3-10，2026-10-29 审计）：资产 URL 带 ?v=<version>，升级后不会被 1 小时
      * 公共缓存钉在旧立绘上。未构建（占位符还在）时不加参数，方便本地调试。
      */
-    const PET_BUILD_VERSION = "1.29.0"
+    const PET_BUILD_VERSION = "1.30.0"
     const PET_ASSET_QS =
       PET_BUILD_VERSION.indexOf('__') === 0 ? '' : '?v=' + encodeURIComponent(PET_BUILD_VERSION)
+
+    /**
+     * 插件 HTTP 基址（2026-12-15，DSH 0.3.0-rc.2 桌面壳）：
+     * 桌面页面在 dsh-app://app 下，非静态请求只有走 dsh-app://app/... 才会被主进程
+     * 转发给 Host 并附上私有凭据。从该页面直连注入的 http://127.0.0.1:<port> 是跨站
+     * 请求，会被宿主的来源栅栏/鉴权挡回（403/401）。所以 dsh-app: 下忽略绝对注入
+     * 基址，返回空串走相对路径；Web profile 仍优先用宿主注入的绝对 origin。
+     */
+    function petBase() {
+      try {
+        if (window.location && window.location.protocol === 'dsh-app:') return ''
+        return window.__DSH_PET_BASE__ || ''
+      } catch (e) {
+        return ''
+      }
+    }
+
+    /** 单聊地址：桌面壳下同样必须走相对路径，不能使用注入的绝对 __DSH_PET_API__。 */
+    function petApiUrl() {
+      try {
+        if (window.location && window.location.protocol === 'dsh-app:') return '/dsh-pet/chat'
+        if (window.__DSH_PET_API__) return String(window.__DSH_PET_API__)
+      } catch (e) {
+        /* ignore */
+      }
+      return '/dsh-pet/chat'
+    }
 
     /** 系统是否要求减弱动效（读不到就当没有要求）。 */
     function prefersReduced() {
@@ -1673,8 +1700,7 @@ window.__ModuleLoader__.load({
     }
 
     function stateEndpoint() {
-      const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
-      return base + '/dsh-pet/state'
+      return petBase() + '/dsh-pet/state'
     }
 
     function scheduleStatePush(delay) {
@@ -2128,17 +2154,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 贴图地址：桌面壳里相对路径不通，用宿主注入的绝对 origin。
+     * 贴图地址：Web profile 用宿主注入的绝对 origin；桌面壳（dsh-app:）由 petBase()
+     * 返回空串走相对路径，让主进程转发请求并附上宿主私有凭据。
      * R-01：贴图不一定还在包内 assets/ —— 用户包走 /dsh-pet/pets/<id>/，
      * 由 pack 的 assetBase 指路；内置包没有该字段，回落默认路径。
      */
     function assetUrl(name, p) {
-      let base = ''
-      try {
-        base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
-      } catch (e) {
-        base = ''
-      }
+      const base = petBase()
       const assetBase = (p && p.assetBase) || '/dsh-pet/assets'
       // P3-10：带版本查询串（见 10-util.js 的 PET_ASSET_QS），升级后不吃旧缓存
       return base + assetBase + '/' + name + PET_ASSET_QS
@@ -2286,7 +2308,7 @@ window.__ModuleLoader__.load({
       if (neuralChecked) return
       neuralChecked = true
       try {
-        const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+        const base = petBase()
         fetch(base + '/dsh-pet/tts/status')
           .then((r) => (r.ok ? r.json() : null))
           .then((j) => {
@@ -2318,7 +2340,7 @@ window.__ModuleLoader__.load({
     /** POST 到 /dsh-pet/tts，拿回 mp3 的 objectURL（GET 端点已取消） */
     async function ttsBlobUrl(text, mood) {
       const v = voiceParams(mood)
-      const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+      const base = petBase()
       const pitch = ((v.pitch - 1) * 100).toFixed(0)
       const rate = ((v.rate - 1) * 100).toFixed(0)
       const vol = ((v.volume - 1) * 100).toFixed(0)
@@ -2514,7 +2536,7 @@ window.__ModuleLoader__.load({
         }
         if (!groups.length) return
         groups.sort((a, b) => b.lines.length - a.lines.length)
-        const warmBase = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+        const warmBase = petBase()
         let budget = 18
         const sends = []
         for (const g of groups.slice(0, 3)) {
@@ -3503,11 +3525,10 @@ window.__ModuleLoader__.load({
         lang: PET_LANG,
       }
 
-      // 宿主注入的绝对地址最可靠（网页版与 dsh-app:// 壳都适用），
-      // 没有注入时才退回同源相对路径。
+      // Web profile 用宿主注入的绝对地址；桌面壳（dsh-app:）必须走相对路径经主进程转发。
       const urls = []
-      const injected = typeof window !== 'undefined' && window.__DSH_PET_API__
-      if (typeof injected === 'string' && injected) urls.push(injected)
+      const api = petApiUrl()
+      if (typeof api === 'string' && api) urls.push(api)
       if (urls.indexOf('/dsh-pet/chat') === -1) urls.push('/dsh-pet/chat')
 
       let lastErr = null
@@ -3582,7 +3603,8 @@ window.__ModuleLoader__.load({
           let api = 'none'
           try {
             origin = window.location.origin || 'null'
-            api = window.__DSH_PET_API__ ? 'injected' : 'none'
+            const url = petApiUrl()
+            api = url === '/dsh-pet/chat' ? 'relative' : 'injected'
           } catch (err) {
             /* ignore */
           }
@@ -5868,6 +5890,11 @@ window.__ModuleLoader__.load({
             noteClipDuration,
             PetArt,
             CSS,
+            // 2026-12-15：桌面壳基址回归用（与线上渲染走同一入口）
+            petBase,
+            petApiUrl,
+            assetUrl,
+            chatWithPet,
             // 自检用：当前语言 + 任意心情会抽到的那句台词 / 当前生效的文案
             lang: () => PET_LANG,
             lineFor: (mood) => randomLine(mood || 'appear'),
@@ -6021,7 +6048,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           let stop = false
           // 1.10.0 起 /api 前缀已删除，只剩这一个相对路径 + 注入的绝对地址
-          const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+          const base = petBase()
           // 去重（R-05）：base 为空（网页版无注入）时两个地址相同，
           // 不去重会让失败轮询白跑一遍 8s 预算（chatWithPet 同款写法）
           const urls = []
@@ -6191,7 +6218,7 @@ window.__ModuleLoader__.load({
         // state：宿主有 → 宿主优先合并；宿主空 → 本地状态推上云（$DSH_HOME），换浏览器/设备不失忆。
         ctx.effect(() => {
           let stop = false
-          const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+          const base = petBase()
           const withTimeout = (url, ms, init) => {
             if (typeof AbortController !== 'function') return fetch(url, init)
             const c = new AbortController()

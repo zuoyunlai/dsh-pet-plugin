@@ -194,10 +194,13 @@ chrome --headless=new --screenshot=preview.png --window-size=1200,760 "file:///.
 
 ## Known limits
 
-- **宿主版本**：在 dsh `0.2.1-alpha.2` 上开发，`0.2.2-rc.5` 上实测运行。它需要 `webServer`
-  服务，以及 `shell.overlay` / `conversation.input.right` 两个插槽——这些是 0.2 世代的 API。
-  `package.json` 声明了 `engines.dsh = ">=0.2.1-alpha.2 <0.3.0"` 与
-  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.3.0"`；宿主的
+- **宿主版本**：在 dsh `0.2.1-alpha.2` 上开发，在 `0.2.2-rc.5` 与 `0.3.0-rc.2` 上实测运行。
+  它需要 `webServer` 服务，以及 `shell.overlay` / `conversation.input.right` 两个插槽。
+  桌面壳页面在 `dsh-app://app` 下：客户端一律走相对路径（`/dsh-pet/...`），由主进程转发给
+  Host 并附带私有凭据；**不要直连注入的 `http://127.0.0.1:<port>` 绝对地址**，那是跨站请求，
+  会被宿主来源栅栏挡回。Web profile 仍优先使用注入的绝对 origin。
+  `package.json` 声明了 `engines.dsh = ">=0.2.1-alpha.2 <0.4.0-0"` 与
+  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.4.0-0"`；宿主的
   `plugin_manager` / `install_bundle` 会先看 `engines.dsh` 再看 DSH peer 范围，
   **区间外会拦下安装与激活**（不是「装上但挂不出来」）。
 

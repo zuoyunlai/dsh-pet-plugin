@@ -180,10 +180,15 @@ node <dsh-plugin-guide>/bin/dsh-plugin-dev.js verify --cwd .
 
 ## Known limits
 
-- **Host version**: built against dsh `0.2.1-alpha.2`, exercised on `0.2.2-rc.5`. It needs the
-  `webServer` service and the `shell.overlay` / `conversation.input.right` slots — 0.2-generation
-  APIs. `package.json` declares `engines.dsh = ">=0.2.1-alpha.2 <0.3.0"` and
-  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.3.0"`. The host's `plugin_manager` /
+- **Host version**: built against dsh `0.2.1-alpha.2`, exercised on `0.2.2-rc.5` and `0.3.0-rc.2`.
+  It needs the `webServer` service and the `shell.overlay` / `conversation.input.right` slots.
+  The Desktop page lives under `dsh-app://app`: the client always uses relative paths
+  (`/dsh-pet/...`) there, forwarded by the main process to the Host with its private credential.
+  Do **not** call the injected absolute `http://127.0.0.1:<port>` origin directly from that
+  page — it is a cross-site request and the Host's source fence rejects it. The Web profile
+  still prefers the injected absolute origin. `package.json` declares
+  `engines.dsh = ">=0.2.1-alpha.2 <0.4.0-0"` and
+  `peerDependencies["@deepseek-ai/dsh"] = ">=0.2.1-0 <0.4.0-0"`. The host's `plugin_manager` /
   `install_bundle` checks `engines.dsh` first and then the DSH peer range, and **blocks
   installation and activation outside it** (it does not install-but-fail-to-mount).
 

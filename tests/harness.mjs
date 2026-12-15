@@ -109,7 +109,13 @@ export function makeEnv(opts = {}) {
       if (i >= 0) arr.splice(i, 1)
     },
     fetch: async (url, init) => {
-      fetchLog.push({ url: String(url), method: (init && init.method) || 'GET', at: clock })
+      fetchLog.push({
+        url: String(url),
+        method: (init && init.method) || 'GET',
+        at: clock,
+        headers: init && init.headers ? { ...init.headers } : {},
+        credentials: init && init.credentials,
+      })
       return fetchHandler(url, init, clock)
     },
     MutationObserver: class {
@@ -165,7 +171,11 @@ export function makeEnv(opts = {}) {
   ctx.window.URL = { createObjectURL: () => 'blob:fake', revokeObjectURL: () => {} }
   ctx.window.innerWidth = opts.innerWidth || 1280
   ctx.window.innerHeight = opts.innerHeight || 800
-  ctx.window.location = { search: '', origin: 'http://127.0.0.1:14235', reload() {} }
+  const protocol = opts.protocol || 'http:'
+  const origin = opts.origin || (protocol === 'dsh-app:' ? 'dsh-app://app' : 'http://127.0.0.1:14235')
+  ctx.window.location = { search: '', origin, protocol, reload() {} }
+  // 宿主的 webserver/index-inject 会把 BASE/API/TOKEN 挂到 window 上；测试可预置同形全局
+  Object.assign(ctx.window, opts.windowGlobals || {})
   ctx.Audio = class {
     constructor(src) {
       this.src = src

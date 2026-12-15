@@ -14,6 +14,33 @@
     const PET_ASSET_QS =
       PET_BUILD_VERSION.indexOf('__') === 0 ? '' : '?v=' + encodeURIComponent(PET_BUILD_VERSION)
 
+    /**
+     * 插件 HTTP 基址（2026-12-15，DSH 0.3.0-rc.2 桌面壳）：
+     * 桌面页面在 dsh-app://app 下，非静态请求只有走 dsh-app://app/... 才会被主进程
+     * 转发给 Host 并附上私有凭据。从该页面直连注入的 http://127.0.0.1:<port> 是跨站
+     * 请求，会被宿主的来源栅栏/鉴权挡回（403/401）。所以 dsh-app: 下忽略绝对注入
+     * 基址，返回空串走相对路径；Web profile 仍优先用宿主注入的绝对 origin。
+     */
+    function petBase() {
+      try {
+        if (window.location && window.location.protocol === 'dsh-app:') return ''
+        return window.__DSH_PET_BASE__ || ''
+      } catch (e) {
+        return ''
+      }
+    }
+
+    /** 单聊地址：桌面壳下同样必须走相对路径，不能使用注入的绝对 __DSH_PET_API__。 */
+    function petApiUrl() {
+      try {
+        if (window.location && window.location.protocol === 'dsh-app:') return '/dsh-pet/chat'
+        if (window.__DSH_PET_API__) return String(window.__DSH_PET_API__)
+      } catch (e) {
+        /* ignore */
+      }
+      return '/dsh-pet/chat'
+    }
+
     /** 系统是否要求减弱动效（读不到就当没有要求）。 */
     function prefersReduced() {
       try {

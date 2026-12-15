@@ -290,17 +290,13 @@
     }
 
     /**
-     * 贴图地址：桌面壳里相对路径不通，用宿主注入的绝对 origin。
+     * 贴图地址：Web profile 用宿主注入的绝对 origin；桌面壳（dsh-app:）由 petBase()
+     * 返回空串走相对路径，让主进程转发请求并附上宿主私有凭据。
      * R-01：贴图不一定还在包内 assets/ —— 用户包走 /dsh-pet/pets/<id>/，
      * 由 pack 的 assetBase 指路；内置包没有该字段，回落默认路径。
      */
     function assetUrl(name, p) {
-      let base = ''
-      try {
-        base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
-      } catch (e) {
-        base = ''
-      }
+      const base = petBase()
       const assetBase = (p && p.assetBase) || '/dsh-pet/assets'
       // P3-10：带版本查询串（见 10-util.js 的 PET_ASSET_QS），升级后不吃旧缓存
       return base + assetBase + '/' + name + PET_ASSET_QS

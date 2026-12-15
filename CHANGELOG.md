@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.30.0 — 2026-12-15
+
+> 适配 DSH 0.3.0-rc.2 桌面端（按该版本运行时契约实查并修订）。
+
+### P0：桌面壳 HTTP 通道
+
+- 桌面页面在 `dsh-app://app` 下：DSH 0.3.0-rc.2 只把 `dsh-app://app/...` 的请求经主进程
+  转发给 Host 并附上私有凭据；从页面直连注入的 `http://127.0.0.1:<port>` 是跨站请求，
+  会被宿主来源栅栏/鉴权挡回（实测：无凭据 401，带 `Origin: dsh-app://app` 403）。
+- 客户端新增 `petBase()` / `petApiUrl()`：`dsh-app:` 下忽略 `__DSH_PET_BASE__` /
+  `__DSH_PET_API__` 的绝对注入，轮询、单聊、状态同步、神经音色与贴图统一走相对路径
+  `/dsh-pet/...`；Web profile 继续优先使用注入的绝对 origin。`x-dsh-pet-token` 头保留。
+- 涉及 `src/10-util.js`、`40-settings.js`、`41-runtime.js`、`50-voice.js`、
+  `60-behavior.js`、`99-entry.js`。
+
+### P1：版本声明
+
+- `engines.dsh`、`dsh.compatibility.dsh` 由 `>=0.2.1-alpha.2 <0.3.0` 放宽为
+  `>=0.2.1-alpha.2 <0.4.0-0`；`peerDependencies["@deepseek-ai/dsh"]` 同步为
+  `>=0.2.1-0 <0.4.0-0`。旧区间在 0.3.0-rc.2 下仅因 `includePrerelease` 恰好放行，
+  0.3.0 正式版会拒载。
+- `dsh.compatibility.dshReleases` / `dshOperations` 增加 `0.3.0-rc.2`（`start: tested`）。
+
+### 回归与验证
+
+- `tests/harness.mjs` 支持注入 `protocol` 与 `window` 全局，`fetchLog` 记录 headers/credentials。
+- `tests/runtime.test.mjs` 新增 3 条：桌面壳存在绝对注入时所有请求/贴图/音色都走相对路径且
+  token 头保留；Web profile 绝对 origin 保持；源码中只有 `petBase()/petApiUrl()` 可读取注入地址。
+- 验收：`npm test` 退出码 0：199 tests / 198 pass / 1 skip（Windows 无 POSIX mode）；
+  `smoke` 通过；`client.js` 1.30.0 为 17 parts / 6326 lines / 296.0 KB；两次构建 sha256 一致。
+- 本机 desktop profile 的 `node_modules/dsh-pet-plugin` 已用 `install.ps1 -Update` 刷新到 1.30.0，
+  `client.js` / `index.js` / `package.json` 哈希与源码一致；刷新后的 `list_bundles` 报
+  `dsh-pet-plugin@1.30.0 enabled:true installed:true`，`include:dsh-pet` 为 `active`。
+  新客户端 bundle 需在 DSH 窗口按一次刷新（Ctrl+R / 刷新按钮）后生效（dsh-unlag 自动重载关闭）。
+
 ## 1.29.0 — 2026-11-30
 
 > 依据 `docs/FANFEED-2026-11-30-dsh-contract.md`（对照 DSH 0.2.2-rc.5 的活体目录与源码）。

@@ -140,7 +140,7 @@
       if (neuralChecked) return
       neuralChecked = true
       try {
-        const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+        const base = petBase()
         fetch(base + '/dsh-pet/tts/status')
           .then((r) => (r.ok ? r.json() : null))
           .then((j) => {
@@ -172,7 +172,7 @@
     /** POST 到 /dsh-pet/tts，拿回 mp3 的 objectURL（GET 端点已取消） */
     async function ttsBlobUrl(text, mood) {
       const v = voiceParams(mood)
-      const base = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+      const base = petBase()
       const pitch = ((v.pitch - 1) * 100).toFixed(0)
       const rate = ((v.rate - 1) * 100).toFixed(0)
       const vol = ((v.volume - 1) * 100).toFixed(0)
@@ -368,7 +368,7 @@
         }
         if (!groups.length) return
         groups.sort((a, b) => b.lines.length - a.lines.length)
-        const warmBase = (typeof window !== 'undefined' && window.__DSH_PET_BASE__) || ''
+        const warmBase = petBase()
         let budget = 18
         const sends = []
         for (const g of groups.slice(0, 3)) {

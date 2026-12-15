@@ -1,6 +1,6 @@
 {
   "name": "dsh-pet-plugin",
-  "version": "1.29.0",
+  "version": "1.30.0",
   "description": "DSH 桌面伴侣插件：五只超写实立绘（表情 + 动作序列）、主动说话与神经音色、小输入框单聊（一次性模型调用，不进会话）。",
   "type": "module",
   "main": "index.js",
@@ -41,7 +41,7 @@
     "lib/*.js"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.1-0 <0.3.0",
+    "@deepseek-ai/dsh": ">=0.2.1-0 <0.4.0-0",
     "@deepseek-ai/schemastery": "^3.18.2",
     "react": ">=18.2.0"
   },
@@ -76,14 +76,15 @@
       "third-party-endpoint-disclosure": true
     },
     "compatibility": {
-      "dsh": ">=0.2.1-alpha.2 <0.3.0",
+      "dsh": ">=0.2.1-alpha.2 <0.4.0-0",
       "profiles": [
         "desktop",
         "web"
       ],
       "dshReleases": {
         "0.2.1-rc.2": "unknown",
-        "0.2.2-rc.5": "tested"
+        "0.2.2-rc.5": "tested",
+        "0.3.0-rc.2": "tested"
       },
       "dshOperations": {
         "0.2.1-rc.2": {
@@ -93,6 +94,12 @@
           "rollback": "unknown"
         },
         "0.2.2-rc.5": {
+          "install": "unknown",
+          "start": "tested",
+          "uninstall": "unknown",
+          "rollback": "unknown"
+        },
+        "0.3.0-rc.2": {
           "install": "unknown",
           "start": "tested",
           "uninstall": "unknown",
@@ -117,7 +124,7 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.1-alpha.2 <0.3.0"
+    "dsh": ">=0.2.1-alpha.2 <0.4.0-0"
   },
   "packageManager": "pnpm@11.7.0",
   "license": "MIT",

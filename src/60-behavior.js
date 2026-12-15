@@ -564,11 +564,10 @@
         lang: PET_LANG,
       }
 
-      // 宿主注入的绝对地址最可靠（网页版与 dsh-app:// 壳都适用），
-      // 没有注入时才退回同源相对路径。
+      // Web profile 用宿主注入的绝对地址；桌面壳（dsh-app:）必须走相对路径经主进程转发。
       const urls = []
-      const injected = typeof window !== 'undefined' && window.__DSH_PET_API__
-      if (typeof injected === 'string' && injected) urls.push(injected)
+      const api = petApiUrl()
+      if (typeof api === 'string' && api) urls.push(api)
       if (urls.indexOf('/dsh-pet/chat') === -1) urls.push('/dsh-pet/chat')
 
       let lastErr = null
@@ -643,7 +642,8 @@
           let api = 'none'
           try {
             origin = window.location.origin || 'null'
-            api = window.__DSH_PET_API__ ? 'injected' : 'none'
+            const url = petApiUrl()
+            api = url === '/dsh-pet/chat' ? 'relative' : 'injected'
           } catch (err) {
             /* ignore */
           }
