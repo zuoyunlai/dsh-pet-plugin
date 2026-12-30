@@ -176,3 +176,27 @@ test('README 口径：单聊默认路由与代码一致（S7 后不得再宣称�
     'README 仍写着「Defaults: deepseek-account」——S7 起默认是留空跟随宿主路由',
   )
 })
+
+test('README 口径：manifest 的 dsh 版本范围覆盖 0.4.0-rc.1 且三处与两份 README 同步', (t) => {
+  if (!existsSync(join(root, 'README-zh.md')) || !existsSync(join(root, 'package.json'))) {
+    t.skip('runtime-only copy')
+    return
+  }
+  const pkg = JSON.parse(read('package.json'))
+  const engines = pkg.engines && pkg.engines.dsh
+  const compat = pkg.dsh && pkg.dsh.compatibility && pkg.dsh.compatibility.dsh
+  const peer = pkg.peerDependencies && pkg.peerDependencies['@deepseek-ai/dsh']
+  assert.equal(engines, '>=0.2.1-alpha.2 <0.5.0-0', 'engines.dsh 应覆盖 0.4.0-rc.1 并被 <0.5.0-0 封顶')
+  assert.equal(compat, engines, 'dsh.compatibility.dsh 应与 engines.dsh 同步')
+  assert.equal(peer, '>=0.2.1-0 <0.5.0-0', 'peerDependencies["@deepseek-ai/dsh"] 应与 engines.dsh 同步放宽')
+  const releases = pkg.dsh.compatibility.dshReleases || {}
+  assert.equal(releases['0.4.0-rc.1'], 'tested', 'dshReleases 应记录 0.4.0-rc.1')
+  for (const [file, needle] of [
+    ['README-zh.md', '`engines.dsh = ">=0.2.1-alpha.2 <0.5.0-0"`'],
+    ['README.md', '`engines.dsh = ">=0.2.1-alpha.2 <0.5.0-0"`'],
+  ]) {
+    const text = read(file)
+    assert.ok(text.includes(needle), `${file} 未同步 engines.dsh 新范围`)
+    assert.ok(text.includes('0.4.0-rc.1'), `${file} 未标注 0.4.0-rc.1 实测`)
+  }
+})

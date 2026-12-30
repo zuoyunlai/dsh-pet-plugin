@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.31.0 — 2026-12-29
+
+> 适配 DSH 0.4.0-rc.1：上一版 1.30.0 的 `engines.dsh` 上限 `<0.4.0-0` 把 0.4.0 的预发布版也挡住
+> （`0.4.0-rc.1` 作为 `0.4.0` 的预发布版排在 `0.4.0-0` 之后），宿主报 `incompatible-version`
+> 并跳过整个 bundle，宠物插槽与 `pet_say` 工具都不再出现。
+
+- 版本声明：`engines.dsh` / `dsh.compatibility.dsh` → `>=0.2.1-alpha.2 <0.5.0-0`；
+  `peerDependencies["@deepseek-ai/dsh"]` → `>=0.2.1-0 <0.5.0-0`。
+  `dshReleases` / `dshOperations` 新增 `0.4.0-rc.1`（`start: tested`）。
+- 0.4.0-rc.1 契约核对：未命中 dsh-pet 使用的破坏面——订阅的 `tools/result`、
+  `agent/status`、`agent/assistant-stream`、`agent/error`、`webserver/index-inject`
+  仍在 Event 目录且签名未变；`llm.stream`、`commands.register`、`tools.register`、
+  `connection.admit`、`agentDefaultModel.currentSelection`、`webServer` 路由/注入、
+  客户端 `locale.register/bind` 与用到的主题 token 均保留；桌面主进程仍有
+  `dsh-app://app` 带私有凭据转发，相对路径方案继续成立。
+- 版本声明回归：`tests/readme.test.mjs` 新增 manifest 断言，锁定 `engines.dsh`、
+  `compatibility.dsh`、peer 范围都覆盖 `0.4.0-rc.1` 并被 `<0.5.0-0` 封顶，且中英文 README 同步。
+- 验收：`npm test` 与 `install.ps1 -Update` 刷新本机 desktop profile 后，
+  `list_bundles` 不再报 `incompatible-version`，`list_plugins` 的 `include:dsh-pet` 为
+  `active`，`shell.overlay` / `conversation.input.right` 重新出现 `dsh-pet` 与 `dsh-pet-toggle`。
+
 ## 1.30.0 — 2026-12-15
 
 > 适配 DSH 0.3.0-rc.2 桌面端（按该版本运行时契约实查并修订）。
